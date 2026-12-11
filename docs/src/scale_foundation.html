@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Scale Foundations - 800 now, 100K later</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Scale Foundations</p>
+  <h1>Run at 800. Build like 100,000.</h1>
+  <p class="subtitle">The structural decisions that cost almost nothing today but prevent a rewrite later &mdash; and the things we deliberately refuse to build now.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Now:</b> 800 attendees</span><span><b>Later:</b> 100K+ attendees</span></div>
+</div>
+
+<h2>1. The principle</h2>
+<p>800 attendees is not a big system. Pretending otherwise would add cost and failure points for no benefit. But most scaling disasters come from <b>structural decisions</b>, not from traffic: stateful servers, offset pagination, missing idempotency, event ids bolted on later, a database that can never be partitioned. Those are cheap to get right now and expensive to reverse.</p>
+<div class="callout green">
+  <p><b>Rule:</b> scale-ready, not scale-deployed. Keep the <i>seams</i> (interfaces, keys, indexes, statelessness). Do not run the <i>machinery</i> (clusters, queues, shards, replicas) until a measured trigger says so.</p>
+</div>
+
+<h2>2. The 800-person traffic budget (today)</h2>
+<p>This is the number the current deployment must handle. It is intentionally generous: measured peak should be well below it.</p>
+<table>
+  <thead><tr><th>Metric</th><th>Budget at 800</th><th>How derived</th></tr></thead>
+  <tbody>
+    <tr><td>Attendees / on-site peak</td><td>800 / ~600</td><td>Registration total vs 60&ndash;70% simultaneous on site</td></tr>
+    <tr><td>Concurrent browsers</td><td>~500</td><td>Students with the dashboard open plus volunteers/admin</td></tr>
+    <tr><td>Sustained API</td><td>50 req/s</td><td>Design target with margin</td></tr>
+    <tr><td>Burst API</td><td>200 req/s</td><td>Event start, prize announcements</td></tr>
+    <tr><td>In-flight requests</td><td>~60 at burst</td><td>Little's law: 200 rps &times; 0.3 s</td></tr>
+    <tr><td>Check-ins</td><td>~2 req/s average, 10 peak</td><td>30 volunteers, one scan / 20&ndash;30 s</td></tr>
+    <tr><td>DB queries</td><td>~150 q/s peak</td><td>~1&ndash;3 queries per API request</td></tr>
+    <tr><td>DB connections</td><td>10 (pool 5 + overflow 5)</td><td>2 API workers &times; pool</td></tr>
+    <tr><td>Backend memory</td><td>120&ndash;200 MB</td><td>2 uvicorn workers on 512 MB</td></tr>
+    <tr><td>API bandwidth</td><td>&lt; 1 GB per event</td><td>800 users &times; ~300 calls &times; ~2 KB</td></tr>
+    <tr><td>Frontend bandwidth</td><td>~400 MB per event</td><td>500 KB first load &times; 800 devices</td></tr>
+    <tr><td>Database growth</td><td>&lt; 100 MB per event</td><td>800 attendees + ~20K scans + audit</td></tr>
+    <tr><td>Latency targets</td><td>p95 API &lt; 300 ms; check-in &lt; 500 ms</td><td>User-perceived responsiveness</td></tr>
+  </tbody>
+</table>
+<p class="small">These are planning values. The k6 scenarios in the Infrastructure Load document must confirm them on the real free-tier deployment before they are called passed.</p>
+
+<h2>3. What changes at 100K (so the foundations make sense)</h2>
+<table>
+  <thead><tr><th>Dimension</th><th>800</th><th>100,000</th><th>Consequence for the foundation</th></tr></thead>
+  <tbody>
+    <tr><td>Concurrent browsers</td><td>~500</td><td>~10,000+</td><td>API must be stateless and horizontally scalable</td></tr>
+    <tr><td>Peak API</td><td>200 rps</td><td>1,000&ndash;3,000 rps</td><td>No single-instance assumptions; connection budget matters</td></tr>
+    <tr><td>Check-in writes</td><td>~10/s peak</td><td>~300/s peak</td><td>Single hot table; needs partitioning/archival and index discipline</td></tr>
+    <tr><td>Data per event</td><td>&lt; 100 MB</td><td>~10&ndash;30 GB (2M scans + audit)</td><td>Partition by event, retention, cold storage</td></tr>
+    <tr><td>Audit volume</td><td>~50K rows</td><td>~10M rows</td><td>Append-only, batched, exportable, not queried inline</td></tr>
+    <tr><td>Leaderboard</td><td>Query on demand</td><td>Aggregated continuously</td><td>Materialized totals + cache, not COUNT over scans</td></tr>
+    <tr><td>Network</td><td>One venue</td><td>Multiple venues/regions</td><td>CDN, edge rate limit, maybe read replicas</td></tr>
+    <tr><td>Ops</td><td>One on-call dev</td><td>A small team</td><td>Observability, runbooks, SLOs, backpressure</td></tr>
+  </tbody>
+</table>
+
+<h2>4. Foundations to keep in the code now</h2>
+<p>Each item is cheap at 800 and prevents a rewrite. &ldquo;Seam&rdquo; means an interface with one simple implementation today and a scalable implementation later.</p>
+<table>
+  <thead><tr><th>ID</th><th>Layer</th><th>Foundation</th><th>Why it matters at 100K</th><th>Now at 800</th></tr></thead>
+  <tbody>
+    <tr><td>SF-01</td><td>API</td><td>Stateless request handling (no in-memory sessions or counters)</td><td>Any instance can serve any request; horizontal scale is trivial</td><td>Cookie sessions in DB/Redis-compatible store; no local state</td></tr>
+    <tr><td>SF-02</td><td>Data</td><td><code>event_id</code> on every tenant-owned row</td><td>Event isolation now; partition key later</td><td>Enforced in schema and every query</td></tr>
+    <tr><td>SF-03</td><td>Data</td><td>Time-ordered IDs (ULID/UUIDv7) for high-volume rows</td><td>No sequence hotspot; index locality; easy archival</td><td>Generated app-side</td></tr>
+    <tr><td>SF-04</td><td>Data</td><td>Indexes shaped as <code>(event_id, created_at)</code> and <code>(event_id, booth_id, created_at)</code></td><td>Event-scoped scans stay fast at millions of rows</td><td>Only the real query paths</td></tr>
+    <tr><td>SF-05</td><td>API</td><td>Cursor pagination everywhere; hard max page size</td><td>Offset pagination dies at page 10,000</td><td>Default 50, max 200</td></tr>
+    <tr><td>SF-06</td><td>API</td><td>Idempotency key on every retryable mutation</td><td>Retries and mobile networks are unavoidable</td><td>Check-in, issuance, void, reissue</td></tr>
+    <tr><td>SF-07</td><td>Data</td><td>Transactional outbox (or audit-in-transaction) for side effects</td><td>Lets a queue replace synchronous side effects without losing events</td><td>Audit written in the same transaction</td></tr>
+    <tr><td>SF-08</td><td>Jobs</td><td>Worker interface + idempotent job handlers</td><td>Move exports, aggregates and notifications off the request path</td><td>In-process background task</td></tr>
+    <tr><td>SF-09</td><td>Cache</td><td>Cache interface with a no-op/in-memory adapter</td><td>Swap in Redis without touching business code</td><td>Optional Upstash adapter</td></tr>
+    <tr><td>SF-10</td><td>Limits</td><td>Rate-limit interface (in-memory now, Redis/edge later)</td><td>Per-account limits must survive multiple instances</td><td>In-memory or Upstash</td></tr>
+    <tr><td>SF-11</td><td>Storage</td><td>Object-storage interface for exports</td><td>CSV exports stop living on the API disk</td><td>Local temp file, S3/R2 adapter later</td></tr>
+    <tr><td>SF-12</td><td>Config</td><td>12-factor environment configuration</td><td>Same image runs in dev/staging/prod and at any scale</td><td>Render env vars</td></tr>
+    <tr><td>SF-13</td><td>Ops</td><td><code>/healthz</code> + <code>/readyz</code>, structured logs with request id, no PII</td><td>Required for load balancers, autoscaling and debugging</td><td>Implemented from day one</td></tr>
+    <tr><td>SF-14</td><td>Data</td><td>Expand/contract migrations, no destructive change in one release</td><td>Zero-downtime deploys with old and new instances live</td><td>Policy enforced in review</td></tr>
+    <tr><td>SF-15</td><td>Data</td><td>Read/write separation in the repository layer</td><td>Read replicas later without rewriting handlers</td><td>Single connection today</td></tr>
+    <tr><td>SF-16</td><td>Check-in</td><td>Ticket row lock + partial unique award index + version column</td><td>The invariant must hold at 300 writes/s too</td><td>Implemented and tested</td></tr>
+    <tr><td>SF-17</td><td>Observability</td><td>Per-route latency, error codes, queue depth, DB pool metrics</td><td>SLOs and capacity triggers need the data</td><td>Basic metrics + uptime ping</td></tr>
+    <tr><td>SF-18</td><td>Security</td><td>Event-scoped authorization in one dependency layer</td><td>More operators and events must not widen access</td><td>Implemented</td></tr>
+  </tbody>
+</table>
+
+<h2>5. Deliberately deleted / deferred</h2>
+<p>Not needed at 800, and not needed to be <i>ready</i> at 800. Each has a trigger.</p>
+<table>
+  <thead><tr><th>Thing</th><th>Why not now</th><th>Add when</th></tr></thead>
+  <tbody>
+    <tr><td>Kubernetes / service mesh</td><td>One container is enough; ops burden is high</td><td>Multiple services and a platform team exist</td></tr>
+    <tr><td>Kafka / event streaming</td><td>A database outbox and a simple worker cover it</td><td>Several consumers or cross-team event streams</td></tr>
+    <tr><td>Microservices split</td><td>One codebase, one deploy is faster and safer</td><td>Different scaling or ownership needs per module</td></tr>
+    <tr><td>Database sharding</td><td>100K attendees fit in one well-indexed Postgres</td><td>Multi-region or sustained write saturation after partitioning</td></tr>
+    <tr><td>Read replicas</td><td>Leaderboard is tiny and cached</td><td>Read volume exceeds primary headroom</td></tr>
+    <tr><td>Redis cluster</td><td>One Upstash instance is plenty</td><td>Memory or commands exceed a single instance</td></tr>
+    <tr><td>Multi-region active-active</td><td>One venue, one country</td><td>Events in multiple regions or strict DR requirement</td></tr>
+    <tr><td>Data warehouse / BI</td><td>Exports are enough</td><td>Historical analytics across many events</td></tr>
+    <tr><td>Event sourcing / CQRS</td><td>Audit log already provides history</td><td>A real requirement for replay or projections</td></tr>
+    <tr><td>AI assistant in the critical path</td><td>Never &mdash; deterministic check-in is a hard rule</td><td>Never (only read-mostly ops tools)</td></tr>
+    <tr><td>Multi-tenant billing / orgs</td><td>One event, one owner</td><td>Product becomes a platform for many organizers</td></tr>
+  </tbody>
+</table>
+
+<h2>6. Growth ladder</h2>
+<table>
+  <thead><tr><th>Stage</th><th>Shape</th><th>Capacity actions</th><th>Cost/mo</th></tr></thead>
+  <tbody>
+    <tr><td><b>800 (now)</b></td><td>1 API, 1 Postgres, optional Redis, 10 connections</td><td>Free tier + keep-alive; load test; offline queue</td><td>$0&ndash;7</td></tr>
+    <tr><td><b>10,000</b></td><td>2&ndash;3 API instances behind a load balancer, PgBouncer, 1 Redis, 1 worker, read replica optional</td><td>Partition scans by month/event; aggregate leaderboard; object storage for exports; queue for audit/export jobs</td><td>~$50&ndash;150</td></tr>
+    <tr><td><b>100,000</b></td><td>Autoscaled API (10&ndash;30 small instances), PgBouncer, primary + 2 read replicas, Redis cluster, queue workers, CDN/edge rate limit</td><td>Partition pruning + archival; materialized college totals; async audit pipeline; SLOs and on-call; capacity tests at 1&ndash;3K rps</td><td>~$500&ndash;2,000</td></tr>
+  </tbody>
+</table>
+<p class="small">Cost bands are planning estimates for commodity managed services, not quotes. The architecture at each stage is the same code with more instances and seams swapped to scalable adapters.</p>
+
+<h2>7. Data model at scale</h2>
+<ul>
+  <li><b>Partition by event or month</b> on <code>check_ins</code> and <code>audit_events</code> once a table exceeds a few million rows. The <code>event_id</code> key is already present, so partitioning is a migration, not a redesign.</li>
+  <li><b>Keep the hot set small:</b> current event rows stay in the primary; past events move to archive/export.</li>
+  <li><b>Never aggregate over raw scans for the leaderboard.</b> Maintain a per-student and per-college total updated in the same transaction (or via an outbox worker) and reconcile nightly.</li>
+  <li><b>Audit is append-only and queried by index</b> <code>(event_id, created_at)</code>, not scanned.</li>
+  <li><b>Idempotency keys get a retention window</b> (e.g. 7 days) so the table does not grow forever.</li>
+</ul>
+
+<h2>8. Request path at scale</h2>
+<pre><code>Browser -> CDN/edge (static + coarse rate limit)
+        -> Load balancer
+        -> Stateless API instances (N)
+             -> local in-process cache (optional)
+             -> Redis (rate limit, leaderboard cache)
+             -> PgBouncer -> Postgres primary (writes)
+                          -> read replica(s) (dashboard, leaderboard, exports)
+             -> Queue -> workers (audit fan-out, exports, aggregates)
+
+Check-in stays on the write path: validate -> lock -> award -> commit.
+Nothing in the critical path depends on the queue or the cache.</code></pre>
+
+<h2>9. Triggers: when to actually scale</h2>
+<table>
+  <thead><tr><th>Signal</th><th>Threshold</th><th>Action</th></tr></thead>
+  <tbody>
+    <tr><td>API p95</td><td>&gt; 300 ms for 15 min at &lt; 40% CPU</td><td>Find the slow query first, not more instances</td></tr>
+    <tr><td>API CPU</td><td>&gt; 65% sustained</td><td>Add an instance (horizontal)</td></tr>
+    <tr><td>DB connections</td><td>&gt; 80% of pool</td><td>PgBouncer, reduce workers, fix leaks</td></tr>
+    <tr><td>DB CPU</td><td>&gt; 70% sustained</td><td>Index review, then replica / bigger compute</td></tr>
+    <tr><td>check_ins rows</td><td>&gt; 5M</td><td>Partition + archive</td></tr>
+    <tr><td>Audit rows</td><td>&gt; 20M</td><td>Archive + async pipeline</td></tr>
+    <tr><td>Queue depth (client)</td><td>&gt; 100 for 10 min</td><td>Backend capacity or network incident</td></tr>
+    <tr><td>Redis commands</td><td>&gt; 70% of plan</td><td>Cache tuning or upgrade</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Testing the trajectory</h2>
+<table>
+  <thead><tr><th>Stage</th><th>Test</th><th>Pass</th></tr></thead>
+  <tbody>
+    <tr><td>800</td><td>Current k6 scenarios + concurrency + offline replay</td><td>p95 targets, 0 double awards</td></tr>
+    <tr><td>10K</td><td>10&times; data volume, 5&times; rps, partition pruning, replica lag</td><td>Linear-ish latency; no seq scans; lag &lt; 2 s</td></tr>
+    <tr><td>100K</td><td>1&ndash;3K rps burst, 20M scan rows, failover drill</td><td>SLO met with headroom; failover &lt; 60 s; no data loss</td></tr>
+  </tbody>
+</table>
+
+<h2>11. Anti-patterns to avoid now</h2>
+<ul>
+  <li>Putting session or rate-limit state in a single process &ldquo;for now&rdquo;.</li>
+  <li>Using <code>OFFSET</code> pagination in admin tables.</li>
+  <li>Computing points by summing all scans on every dashboard request.</li>
+  <li>Storing the ticket secret in plaintext or the QR with PII.</li>
+  <li>Letting the AI assistant touch the database or check-in path.</li>
+  <li>Adding a queue, cache or shard before the measured trigger.</li>
+  <li>Building a microservice because a slide said so.</li>
+</ul>
+
+<div class="footer-note">QR Event Management &middot; Scale Foundations v1.0 &middot; 800 now, 100K-ready structure. Companion to Infrastructure Load, System Design and the Specs workbook.</div>
+</div>
+</body></html>

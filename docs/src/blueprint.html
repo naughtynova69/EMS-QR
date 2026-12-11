@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Research Blueprint - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Research Blueprint &middot; Manager Brief</p>
+  <h1>QR Event Management System</h1>
+  <p class="subtitle">A backend-first, deterministic check-in platform for an 800-person college event &mdash; designed to run entirely on free-tier infrastructure, with a paid fallback only if the event budget allows it.</p>
+  <div class="meta">
+    <span><b>Prepared:</b> 11 Dec 2026</span>
+    <span><b>Target scale:</b> 800 attendees</span>
+    <span><b>Owner:</b> Project team</span>
+    <span><b>Status:</b> Research complete, build pending</span>
+  </div>
+</div>
+
+<h2>1. Executive summary</h2>
+<p>We are building a web platform where students register once, receive a QR pass, and volunteers scan that pass at activity booths to award points. Administrators manage colleges, booths, volunteers and scores, and see the only leaderboard.</p>
+<p>The core product is deterministic: QR generation, validation, revocation, authorization and check-in are ordinary server-side code. No AI model sits anywhere in the check-in path. The optional operations assistant is a separate, read-mostly layer and is not required for the event.</p>
+<div class="kpi-row">
+  <div class="kpi"><div class="v">800</div><div class="l">attendees sized for this plan</div></div>
+  <div class="kpi"><div class="v">~10</div><div class="l">booths / activity stations</div></div>
+  <div class="kpi"><div class="v">~30</div><div class="l">volunteers scanning</div></div>
+  <div class="kpi"><div class="v">&#8377;0</div><div class="l">required software cost on free tiers</div></div>
+</div>
+<div class="callout green">
+  <p><b>Bottom line:</b> 800 people is small for this architecture. The free tiers we evaluated provide far more database, bandwidth and request capacity than the event needs. The real risks are <b>availability</b> (a free backend instance can sleep or restart) and <b>network quality on the ground</b> &mdash; not capacity. Both have concrete mitigations in this plan.</p>
+</div>
+
+<h2>2. What we are building</h2>
+<table>
+  <thead><tr><th>Area</th><th>Capability</th><th>Why it matters</th></tr></thead>
+  <tbody>
+    <tr><td>Registration</td><td>Student registers with college, class, email, phone; gets a unique code and QR pass</td><td>Single source of identity for the event</td></tr>
+    <tr><td>Ticket issuance</td><td>Opaque, high-entropy ticket secret; PII never enters the QR payload</td><td>A photographed QR cannot leak personal data</td></tr>
+    <tr><td>Scanning</td><td>Volunteer scans with a phone camera, picks Visit or Win</td><td>Fast, one-handed booth operation</td></tr>
+    <tr><td>Check-in</td><td>Server validates signature, event scope, expiry, revocation, state; awards once</td><td>No double points, even on retries or two phones</td></tr>
+    <tr><td>Operator console</td><td>Booth-scoped volunteer accounts, admin console, audit log</td><td>Least privilege; every action traceable</td></tr>
+    <tr><td>Revocation / reissue</td><td>Admin voids a scan or reissues a ticket; old QR stops working</td><td>Recover from lost phones and wrong scans</td></tr>
+    <tr><td>Offline queue</td><td>Scanner stores scans locally with an idempotency key and syncs later</td><td>Patchy campus Wi-Fi must not lose points</td></tr>
+    <tr><td>Optional assistant</td><td>Read-only summaries and reports over allowlisted tools</td><td>Convenience for admins, never on the critical path</td></tr>
+  </tbody>
+</table>
+
+<h2>3. The 800-person reality check</h2>
+<p>Registered users are not concurrent requests. The table below is the working traffic model used for capacity planning; it is an estimate to be confirmed by a load test, not a measured result.</p>
+<table>
+  <thead><tr><th>Moment</th><th>Behaviour</th><th>Estimate</th><th>Design allowance</th></tr></thead>
+  <tbody>
+    <tr><td>Registration window</td><td>Students sign up over days, not seconds</td><td>~2&ndash;5 req/s peak</td><td>20 req/s</td></tr>
+    <tr><td>Event start</td><td>Everyone opens the dashboard / QR at once</td><td>~50&ndash;100 req/s burst</td><td>200 req/s</td></tr>
+    <tr><td>Booth scanning</td><td>30 volunteers, one scan every 20&ndash;30 s</td><td>~1&ndash;2 req/s</td><td>10 req/s</td></tr>
+    <tr><td>Admin / leaderboard</td><td>A handful of staff refreshing</td><td>&lt;1 req/s</td><td>5 req/s</td></tr>
+  </tbody>
+</table>
+<p><b>Design target:</b> 50 req/s sustained, 200 req/s burst, p95 API latency under 300 ms, check-in p95 under 500 ms. That is comfortably inside a single small FastAPI instance with a pooled database connection, and far inside the free database tiers.</p>
+<p><b>Data volume:</b> 800 students, ~20,000 check-ins, ~50,000 audit rows &mdash; well under 100 MB. Every free database option reviewed (Neon 1 GB, MongoDB Atlas M0 512 MB, Upstash 250 MB) has more than an order of magnitude of headroom.</p>
+
+<h2>4. Recommended free-tier stack</h2>
+<table>
+  <thead><tr><th>Layer</th><th>Recommendation</th><th>Free allowance (verified Dec 2026)</th><th>Event-day note</th></tr></thead>
+  <tbody>
+    <tr><td>Frontend</td><td>Cloudflare Pages</td><td>500 builds/month, 20,000 files, unlimited request bandwidth</td><td>No cold start; static PWA shell</td></tr>
+    <tr><td>Backend</td><td>Render Web Service (FastAPI)</td><td>512 MB RAM free instance; 750 instance-hours/month</td><td>Free instance sleeps after inactivity &rarr; keep-alive ping during event</td></tr>
+    <tr><td>Database</td><td>Neon PostgreSQL</td><td>100 CU-hours/project, 1 GB storage, 5 GB egress; scales to zero after 5 min idle</td><td>Warm before the event; pooled connection string</td></tr>
+    <tr><td>Cache / rate limit (optional)</td><td>Upstash Redis</td><td>250 MB, 500K commands/month</td><td>Only if shared rate limits or leaderboard cache are needed</td></tr>
+    <tr><td>Monitoring</td><td>Grafana Cloud / Sentry free tiers</td><td>Free tier sufficient at this volume</td><td>At minimum: uptime check + error alerts</td></tr>
+    <tr><td>Load testing</td><td>k6 (open source)</td><td>Free, runs locally</td><td>Run before the event, record results</td></tr>
+    <tr><td>CI / source</td><td>GitHub Actions + GitHub</td><td>Free minutes for public/private small repos</td><td>Tests on every push</td></tr>
+  </tbody>
+</table>
+<p class="small">Alternative if the existing backend is MongoDB-based: MongoDB Atlas M0 (512 MB free) instead of Neon. PostgreSQL is recommended because event isolation and "award once" are enforced by unique constraints and transactions rather than application-only checks.</p>
+
+<h2>5. Top 10 research sources</h2>
+<p>These are the sources that actually change design decisions for this project. They are references, not dependencies.</p>
+<table>
+  <thead><tr><th>#</th><th>Source</th><th>What we take from it</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>FastAPI documentation &mdash; fastapi.tiangolo.com</td><td>Async request handling, dependency-injected auth, OpenAPI contract generation</td></tr>
+    <tr><td>2</td><td>PostgreSQL documentation &mdash; postgresql.org/docs</td><td>Transactions, row locks, partial unique indexes, isolation levels for check-in</td></tr>
+    <tr><td>3</td><td>OWASP API Security Top 10 &mdash; owasp.org</td><td>Broken object-level authorization, mass assignment, rate limiting, inventory of endpoints</td></tr>
+    <tr><td>4</td><td>Neon pricing &amp; docs &mdash; neon.com</td><td>Free limits, scale-to-zero behaviour, pooled connections, CU-hour budget</td></tr>
+    <tr><td>5</td><td>Render pricing &amp; docs &mdash; render.com</td><td>Free 512 MB instance, spin-down behaviour, $7 entry paid tier as event-week fallback</td></tr>
+    <tr><td>6</td><td>Cloudflare Pages docs &mdash; developers.cloudflare.com/pages</td><td>Static hosting limits, no per-request cost, custom domains</td></tr>
+    <tr><td>7</td><td>Upstash Redis pricing &mdash; upstash.com</td><td>Free 250 MB / 500K commands; decide whether Redis is needed at all</td></tr>
+    <tr><td>8</td><td>k6 documentation &mdash; grafana.com/docs/k6</td><td>Load-test scenarios (burst, scan, soak) and pass/fail thresholds</td></tr>
+    <tr><td>9</td><td>MDN BarcodeDetector + Playwright docs</td><td>Camera scanning fallbacks; browser QA of the scanner and offline flow</td></tr>
+    <tr><td>10</td><td>obra/superpowers, github/spec-kit, upstash/context7</td><td>Plan &rarr; specify &rarr; build &rarr; test &rarr; review workflow; current library docs only when needed</td></tr>
+  </tbody>
+</table>
+<div class="callout amber">
+  <p><b>Research honesty note.</b> Public documentation and pricing pages were verified in this session where cited. The supplied X post by Morbian was readable as text. For the 0xgoel post, the public web fallback returned the post text and the eight public image URLs; the slides were downloaded and OCR-extracted, so their contents are summarized in the appendix (section 11) from the actual images &mdash; not guessed. No X login was used, and no authenticated replies were researched. OCR can misread small text, so slide summaries are paraphrased and cross-checked against the project design.</p>
+</div>
+
+<h2>6. Architecture in one page</h2>
+<div class="avoid">
+<pre><code>                 HTTPS (same origin)
+  Student / Volunteer / Admin browsers
+        |                     |
+        |  static PWA         |  JSON API
+        v                     v
+  Cloudflare Pages      Render Web Service (FastAPI)
+                              |        \
+                              |         \ optional
+                              v          v
+                       Neon PostgreSQL   Upstash Redis
+                       (source of truth) (rate limit / cache)
+
+  Background: GitHub Actions CI -> tests -> deploy
+  Observability: uptime ping + error tracking + structured logs (no PII)</code></pre>
+</div>
+<p>Five rules shape the whole design:</p>
+<ol>
+  <li><b>The QR carries no PII</b> &mdash; only an opaque ticket identifier and a short proof.</li>
+  <li><b>The server decides</b> &mdash; event scope, ticket state, expiry, revocation and operator permission are checked server-side; the client is never trusted.</li>
+  <li><b>Check-in is one transaction</b> &mdash; a unique database constraint makes a second award impossible, including two simultaneous scans.</li>
+  <li><b>Every attempt is audited</b> &mdash; success and failure, with reason, actor and request id.</li>
+  <li><b>The AI assistant is off the critical path</b> &mdash; allowlisted read-only tools, no SQL, no QR validation.</li>
+</ol>
+
+<h2>7. Key risks and how we handle them</h2>
+<table>
+  <thead><tr><th>Risk</th><th>Likelihood</th><th>Impact</th><th>Mitigation</th></tr></thead>
+  <tbody>
+    <tr><td>Free backend sleeps / cold start at the worst moment</td><td>Medium</td><td>High</td><td>Keep-alive ping every 5&ndash;10 min on event day; warm 30 min before; optional $7 Render tier for the event week</td></tr>
+    <tr><td>Campus Wi-Fi / mobile data unreliable</td><td>High</td><td>Medium</td><td>Offline-first scanner queue with idempotency keys; sync when back; never clear queue on logout</td></tr>
+    <tr><td>Double award from retry or two volunteers</td><td>Medium</td><td>High</td><td>Partial unique index on (ticket, booth, type) + idempotency key + single transaction</td></tr>
+    <tr><td>QR copied from a friend's phone</td><td>Medium</td><td>Medium</td><td>Short-lived proof or rotating token; revoke/reissue; photo-ID spot checks at help desk</td></tr>
+    <tr><td>Cross-event or cross-booth access</td><td>Low</td><td>High</td><td>Event-scoped authorization on every object; volunteer bound to one booth</td></tr>
+    <tr><td>PII leak in logs / QR / assistant</td><td>Medium</td><td>High</td><td>Structured logging allowlist; redaction tests; no PII in QR payload</td></tr>
+    <tr><td>Database free-tier quota exhausted</td><td>Low</td><td>High</td><td>Data volume is &lt;100 MB vs 1 GB limit; monitor usage; billing alerts</td></tr>
+    <tr><td>Provider outage on event day</td><td>Low</td><td>High</td><td>Runbook with local fallback server + tunnel; export attendee/ticket data beforehand</td></tr>
+  </tbody>
+</table>
+
+<h2>8. What is decided, and what is still open</h2>
+<div class="two-col">
+  <div>
+    <h3>Decided</h3>
+    <ul>
+      <li>Deterministic QR/check-in; no LLM in the critical path</li>
+      <li>Opaque QR payload with no PII</li>
+      <li>Server-side, event-scoped authorization</li>
+      <li>Idempotent, transactional check-in + audit log</li>
+      <li>Free-tier target for the 800-person event</li>
+      <li>Scale target: 50 rps sustained / 200 rps burst</li>
+    </ul>
+  </div>
+  <div>
+    <h3>Open / to validate</h3>
+    <ul>
+      <li>Final backend host and whether to pay $7 for event week</li>
+      <li>PostgreSQL vs existing MongoDB backend</li>
+      <li>Ticket proof lifetime (10 min vs event-long)</li>
+      <li>Whether Redis is needed for 800 people</li>
+      <li>Measured load-test results on the real deployment</li>
+      <li>Domain name and TLS (optional paid)</li>
+    </ul>
+  </div>
+</div>
+
+<h2>9. Delivery phases</h2>
+<table>
+  <thead><tr><th>Phase</th><th>Outcome</th><th>Exit criteria</th></tr></thead>
+  <tbody>
+    <tr><td>P0 &mdash; Spec</td><td>PRD, specs sheet, system design, flow</td><td>Reviewed and signed off</td></tr>
+    <tr><td>P1 &mdash; Core backend</td><td>Registration, ticket issuance, QR validation, check-in transaction</td><td>Behavioral tests pass, including concurrent scans</td></tr>
+    <tr><td>P2 &mdash; Operator flows</td><td>Volunteer scanner, admin console, revocation, audit</td><td>Cross-event and unauthorized access denied</td></tr>
+    <tr><td>P3 &mdash; Resilience</td><td>Offline queue, rate limits, runbook, monitoring</td><td>Kill-switch drill and backend-failure drill pass</td></tr>
+    <tr><td>P4 &mdash; Event readiness</td><td>Load test at 800-person profile, day-of checklist</td><td>p95 targets met, backup plan rehearsed</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Recommendation</h2>
+<p>Proceed with the free-tier stack. Spend money only if the event budget allows a domain name (optional) and one month of the $7 Render tier for the event weekend &mdash; roughly <b>&#8377;0&ndash;&#8377;1,500 total</b>. Do not buy managed auth, SMS, email, AI APIs or premium observability for this event: nothing in the product requires them, and each one adds a failure point.</p>
+
+<h2>11. Appendix: the eight backend concepts from the 0xgoel slides</h2>
+<p>The eight slides were downloaded from the post's public image URLs and OCR-extracted. Each slide is a cluster of production-engineering vocabulary; the right column shows where this project already applies it.</p>
+<table>
+  <thead><tr><th>#</th><th>Slide theme and concepts</th><th>Where it is applied here</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><b>Data and the database</b> &mdash; transaction, unique constraint, composite index, avoid N+1, cursor pagination, reversible migration</td><td>Check-in transaction (System Design &sect;8); <code>uq_checkin_live</code> unique index; event-scoped indexes; cursor pagination in the API; expand/contract migrations (&sect;10)</td></tr>
+    <tr><td>2</td><td><b>When things fail</b> &mdash; idempotent, idempotency key, timeout on every network call, retry with exponential backoff + jitter, circuit breaker, dead letter queue</td><td>FR-CHK-03 idempotency; offline queue backoff (System Flow &sect;5); final-failed items act as a DLQ; request/statement timeouts configured in Infrastructure &sect;3</td></tr>
+    <tr><td>3</td><td><b>Two requests at once</b> &mdash; race condition, atomic update, SELECT&nbsp;...&nbsp;FOR UPDATE, optimistic locking, lock with TTL, at-least-once delivery</td><td>Ticket row lock + unique award; ticket <code>version</code> for reissue; queue replay is at-least-once; concurrency test T-09</td></tr>
+    <tr><td>4</td><td><b>APIs</b> &mdash; validate at the boundary, consistent error shape, rate limit per key, max page size, backward compatible, verify webhook signatures</td><td>Pydantic boundary validation; problem+json errors; rate limits per account/IP; page-size caps; additive-only rolling deploys</td></tr>
+    <tr><td>5</td><td><b>Security</b> &mdash; parameterized queries, authorization on every resource, least privilege, secrets from env, Argon2id passwords, no PII in logs</td><td>ORM parameterization; event-scoped authorization; least-privilege DB role; secrets in Render env; Argon2id; NFR-05 no-PII logging</td></tr>
+    <tr><td>6</td><td><b>Running it in production</b> &mdash; structured JSON logs + request id, <code>/healthz</code>, graceful shutdown on SIGTERM, p50/p95/p99 metrics, feature flags, config from environment</td><td>Request-id logs; <code>/healthz</code> + <code>/readyz</code>; SIGTERM drain; load-test percentiles; event kill switch; 12-factor config</td></tr>
+    <tr><td>7</td><td><b>Prompt recipe (part 1)</b> &mdash; ask the AI to make writes transactional and idempotent, validate input, parameterize queries, check authorization, add timeouts/retries, handle concurrency, log with request ids and no PII</td><td>Mirrored by the requirement IDs and acceptance criteria in the PRD and Specs workbook</td></tr>
+    <tr><td>8</td><td><b>Prompt recipe (part 2)</b> &mdash; ask &ldquo;list every way this can fail in production and fix each one&rdquo;, then write tests for duplicate, concurrent, timeout and bad-input cases</td><td>Security cases SEC-01&ndash;20; test plan T-01&ndash;20; Troubleshooting Runbook symptom matrix</td></tr>
+  </tbody>
+</table>
+<p class="small">Source: X post by @0xgoel, 8 Dec 2026, read via the public web fallback; slides OCR-extracted locally. Concepts are paraphrased; no slide text is reproduced wholesale.</p>
+
+<div class="footer-note">
+  Companion documents: PRD &middot; Specs Sheet (XLSX) &middot; System Flow (HTML/PDF) &middot; System Design &middot; Infrastructure Load &middot; Troubleshooting Runbook &middot; Paid Services &middot; 800-Person Scale Plan.
+</div>
+
+</div>
+</body></html>

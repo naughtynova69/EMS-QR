@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Paid Services - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Cost Plan</p>
+  <h1>What actually needs money &mdash; and what doesn't</h1>
+  <p class="subtitle">A service-by-service cost decision for an 800-person event. Baseline: &#8377;0. Recommended ceiling: ~&#8377;1,500.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Currency note:</b> USD list prices; INR is approximate</span></div>
+</div>
+
+<h2>1. Baseline stack &mdash; &#8377;0</h2>
+<table>
+  <thead><tr><th>Service</th><th>Free tier (verified Dec 2026)</th><th>What 800 people use</th><th>Paid trigger</th><th>Needed?</th></tr></thead>
+  <tbody>
+    <tr><td>Cloudflare Pages</td><td>500 builds/mo, 20,000 files, unlimited request bandwidth</td><td>&lt; 20 builds, &lt; 100 files, &lt; 2 GB</td><td>Only for huge sites/build volume</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>Render Web Service</td><td>512 MB free instance, 750 h/mo</td><td>~10 h event + warm-up</td><td>$7/mo removes spin-down (optional)</td><td><span class="tag ok">No</span> (optional $7)</td></tr>
+    <tr><td>Neon PostgreSQL</td><td>100 CU-h/project, 1 GB storage, 5 GB egress</td><td>&lt; 100 MB, &lt; 2 GB egress</td><td>Only if compute hours are exhausted</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>Upstash Redis</td><td>250 MB, 500K commands/mo</td><td>&lt; 100K commands</td><td>Only above 500K commands</td><td><span class="tag ok">Optional</span></td></tr>
+    <tr><td>GitHub / Actions</td><td>Free for the project</td><td>A few CI runs</td><td>Large private-repo minutes</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>k6 (load test)</td><td>Open source, local</td><td>3&ndash;5 runs</td><td>None</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>Sentry / Grafana Cloud</td><td>Free developer tiers</td><td>Small event volume</td><td>Team seats / retention</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>QR generation</td><td>Library (qrcode/segno)</td><td>800 QR codes</td><td>None</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>Auth</td><td>Built in-house (cookies + Argon2)</td><td>&mdash;</td><td>Only if outsourced</td><td><span class="tag ok">No</span></td></tr>
+    <tr><td>AI assistant</td><td>Optional; can be omitted</td><td>&mdash;</td><td>LLM API usage if enabled</td><td><span class="tag ok">No</span></td></tr>
+  </tbody>
+</table>
+
+<h2>2. Recommended spend</h2>
+<table>
+  <thead><tr><th>Item</th><th>Why</th><th>Cost</th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td>Domain name (optional)</td><td>A short URL is easier to print on posters and QR instructions</td><td>~$10&ndash;15/year (~&#8377;900&ndash;1,300)</td><td><span class="tag info">Recommended if budget exists</span></td></tr>
+    <tr><td>Render Starter, 1 month</td><td>Removes free spin-down during the event week</td><td>$7 (~&#8377;600)</td><td><span class="tag info">Recommended for event week</span></td></tr>
+    <tr><td>SSL</td><td>Automatic on Render/Cloudflare</td><td>$0</td><td><span class="tag ok">Included</span></td></tr>
+    <tr><td>Backup hotspot data</td><td>Venue Wi-Fi is the biggest unknown</td><td>Existing phone plans</td><td><span class="tag ok">Plan, don't buy</span></td></tr>
+    <tr><td><b>Total recommended</b></td><td></td><td><b>~&#8377;600&ndash;1,900</b></td><td></td></tr>
+  </tbody>
+</table>
+<div class="callout green"><p><b>Required software spend for the 800-person event: &#8377;0.</b> Everything above is an optional reliability or branding improvement, not a dependency.</p></div>
+
+<h2>3. What NOT to buy (and why)</h2>
+<table>
+  <thead><tr><th>Product</th><th>Typical price</th><th>Why it's unnecessary here</th></tr></thead>
+  <tbody>
+    <tr><td>Managed auth (Auth0/Clerk/Firebase Auth)</td><td>$0&ndash;25+/mo</td><td>Three simple roles and cookie sessions; outsourcing adds a vendor dependency and PII processor</td></tr>
+    <tr><td>SMS / OTP provider</td><td>~&#8377;0.1&ndash;0.5 per SMS</td><td>Product explicitly has no OTP and nothing is sent by SMS/email</td></tr>
+    <tr><td>Transactional email</td><td>$0&ndash;20/mo</td><td>Nothing is emailed; the QR is on the dashboard</td></tr>
+    <tr><td>AI / LLM API</td><td>Usage-based</td><td>The assistant is optional and off the critical path; skip it for the event</td></tr>
+    <tr><td>Paid QR generation API</td><td>$5&ndash;50/mo</td><td>QR encoding is a free local library operation</td></tr>
+    <tr><td>Vercel Pro</td><td>$20/mo</td><td>Only needed for commercial Hobby use or team features; Cloudflare Pages covers static hosting for free</td></tr>
+    <tr><td>MongoDB Atlas paid tier</td><td>$57+/mo</td><td>M0 (512 MB free) is far above the &lt;100 MB event dataset</td></tr>
+    <tr><td>Paid Redis</td><td>$10+/mo</td><td>Free 250 MB / 500K commands is ample; Redis is optional anyway</td></tr>
+    <tr><td>Load-testing SaaS</td><td>$50+/mo</td><td>k6 is open source and runs from a laptop</td></tr>
+    <tr><td>Monitoring suite</td><td>$20+/mo</td><td>Free Sentry/Grafana tiers plus an uptime ping cover this scale</td></tr>
+  </tbody>
+</table>
+
+<h2>4. Decision rules</h2>
+<ol>
+  <li><b>Buy reliability, not features.</b> The only defensible purchase is removing spin-down for the event weekend ($7) and, optionally, a domain.</li>
+  <li><b>Never buy during the event.</b> All paid services must be configured and tested at least a week before.</li>
+  <li><b>Prefer the free tier you have load-tested</b> over a paid tier you haven't.</li>
+  <li><b>Keep a card on file only if the owner accepts overage risk;</b> set budget alerts either way.</li>
+  <li><b>No long-term subscriptions</b> for a one-day event.</li>
+</ol>
+
+<h2>5. If the event grows beyond 800</h2>
+<table>
+  <thead><tr><th>Scale</th><th>First paid upgrade</th><th>Monthly cost</th></tr></thead>
+  <tbody>
+    <tr><td>800&ndash;2,000</td><td>Render $7 (or keep free + keep-alive)</td><td>~$7</td></tr>
+    <tr><td>2,000&ndash;5,000</td><td>Render $25 (1 CPU / 2 GB) + Neon usage</td><td>~$25&ndash;40</td></tr>
+    <tr><td>5,000&ndash;20,000</td><td>2 instances + paid DB compute + Redis fixed tier</td><td>~$100&ndash;200</td></tr>
+  </tbody>
+</table>
+<p class="small">These are rough planning bands, not quotes. Re-run the load test before each upgrade.</p>
+
+<div class="footer-note">QR Event Management &middot; Paid Services v1.0 &middot; Prices verified from provider pages on 11 Dec 2026; they can change. INR figures are approximate and depend on the exchange rate.</div>
+</div>
+</body></html>

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Infrastructure &amp; Load Plan - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Infrastructure &amp; Load Plan</p>
+  <h1>Capacity, load test and resource sizing for 800 attendees</h1>
+  <p class="subtitle">A defensible traffic model, the free-tier limits it must fit inside, and a repeatable load test that proves it before event day.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Status:</b> Model complete, load test pending</span></div>
+</div>
+
+<h2>1. Workload model</h2>
+<p>These are planning assumptions derived from the event shape (800 attendees, ~10 booths, ~30 volunteers). They are explicitly <b>not</b> measured production numbers until the load test in section 6 is run.</p>
+<table>
+  <thead><tr><th>Workload</th><th>Basis</th><th>Avg</th><th>Peak</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Registration</td><td>800 over 2 weeks, 40% in the last 2 days</td><td>0.1 req/s</td><td>5 req/s</td><td>Write-heavy, unique checks</td></tr>
+    <tr><td>Login</td><td>Event morning rush</td><td>0.5 req/s</td><td>20 req/s</td><td>Rate limited per account</td></tr>
+    <tr><td>Dashboard / QR refresh</td><td>800 students, 1 open + periodic refresh</td><td>5 req/s</td><td>100 req/s</td><td>Read-heavy, cacheable</td></tr>
+    <tr><td>Check-in scans</td><td>30 volunteers, 1 scan / 25 s</td><td>1.2 req/s</td><td>8 req/s</td><td>Write + transaction</td></tr>
+    <tr><td>Admin / leaderboard</td><td>5 admins</td><td>0.2 req/s</td><td>3 req/s</td><td>Aggregate queries</td></tr>
+    <tr><td><b>Total API</b></td><td>Sum with bursts overlapping</td><td><b>~7 req/s</b></td><td><b>~200 req/s</b></td><td>Design target 50 sustained / 200 burst</td></tr>
+  </tbody>
+</table>
+
+<h2>2. Capacity math</h2>
+<table>
+  <thead><tr><th>Resource</th><th>Estimate</th><th>Free-tier limit</th><th>Headroom</th></tr></thead>
+  <tbody>
+    <tr><td>API requests per event</td><td>~250,000 (800 users &times; ~300 calls)</td><td>No hard request cap on Render free</td><td>Hours, not quota-limited</td></tr>
+    <tr><td>Peak requests/s</td><td>200 burst</td><td>Single 512 MB instance handles ~100&ndash;300 rps for light endpoints</td><td>Must verify by test</td></tr>
+    <tr><td>Database size</td><td>&lt; 100 MB</td><td>Neon 1 GB</td><td>10&times;</td></tr>
+    <tr><td>DB connections</td><td>10 (pool 5 + overflow 5)</td><td>Neon pooled: thousands; direct: generous</td><td>High</td></tr>
+    <tr><td>Egress</td><td>&lt; 2 GB (frontend ~400 MB + API JSON)</td><td>Neon 5 GB; Cloudflare unlimited</td><td>High</td></tr>
+    <tr><td>Redis commands</td><td>&lt; 100K for the event</td><td>Upstash 500K/month</td><td>5&times;</td></tr>
+    <tr><td>Backend memory</td><td>~120&ndash;200 MB RSS at peak</td><td>Render 512 MB</td><td>2.5&times;</td></tr>
+    <tr><td>Frontend build</td><td>&lt; 20 builds for the event</td><td>Cloudflare 500/month</td><td>High</td></tr>
+  </tbody>
+</table>
+<div class="callout green"><p><b>Conclusion:</b> capacity is not the constraint at 800 people. The constraints are cold starts, single-instance availability and venue network quality. Those are handled in the runbook and the 800-person plan.</p></div>
+
+<h2>3. Runtime configuration</h2>
+<table>
+  <thead><tr><th>Setting</th><th>Value</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>Uvicorn workers</td><td>2</td><td>Fits 512 MB; async I/O bound workload</td></tr>
+    <tr><td>DB pool</td><td>5 + 5 overflow, timeout 10 s, recycle 300 s</td><td>Leaves room for admin jobs; avoids connection storms</td></tr>
+    <tr><td>Statement timeout</td><td>5 s</td><td>A stuck query must not hold a check-in lock</td></tr>
+    <tr><td>Request timeout</td><td>15 s</td><td>Above p99 target, below client patience</td></tr>
+    <tr><td>Body size limit</td><td>1 MB</td><td>No uploads go through the API except roster CSV (5 MB route)</td></tr>
+    <tr><td>Keep-alive</td><td>Every 5&ndash;10 min during event window</td><td>Prevents Render free spin-down</td></tr>
+    <tr><td>Health endpoint</td><td><code>/healthz</code> (liveness), <code>/readyz</code> (DB check)</td><td>Uptime monitor + deploy gate</td></tr>
+  </tbody>
+</table>
+
+<h2>4. Caching and rate limiting</h2>
+<table>
+  <thead><tr><th>Item</th><th>Policy</th><th>Invalidation</th></tr></thead>
+  <tbody>
+    <tr><td>College list</td><td>60 s HTTP cache</td><td>Admin edit</td></tr>
+    <tr><td>Leaderboard</td><td>10 s server cache</td><td>Award / void</td></tr>
+    <tr><td>Student dashboard</td><td>No shared cache; per-user</td><td>On write</td></tr>
+    <tr><td>QR payload</td><td>Generated per request, short expiry</td><td>Revocation / reissue</td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th>Endpoint class</th><th>Limit</th><th>Rationale</th></tr></thead>
+  <tbody>
+    <tr><td>Student login</td><td>5/min per account, 20/min per IP</td><td>Credential stuffing</td></tr>
+    <tr><td>Registration</td><td>3/min per IP</td><td>Duplicate spam</td></tr>
+    <tr><td>Check-in</td><td>30/min per volunteer</td><td>2&times; max human scan rate</td></tr>
+    <tr><td>Ticket lookup</td><td>20/min per account</td><td>Enumeration attempts</td></tr>
+    <tr><td>Admin mutation</td><td>60/min per admin</td><td>Bulk operations remain possible</td></tr>
+  </tbody>
+</table>
+
+<h2>5. Observability</h2>
+<table>
+  <thead><tr><th>Signal</th><th>Tool</th><th>Alert threshold</th></tr></thead>
+  <tbody>
+    <tr><td>Uptime</td><td>External ping (1 min)</td><td>2 consecutive failures</td></tr>
+    <tr><td>Error rate</td><td>Sentry / logs</td><td>&gt; 2% over 5 min</td></tr>
+    <tr><td>p95 latency</td><td>Access logs</td><td>&gt; 500 ms over 5 min</td></tr>
+    <tr><td>Check-in denials</td><td>Audit aggregate</td><td>&gt; 10% of attempts over 10 min (could indicate a bad release or event paused)</td></tr>
+    <tr><td>DB connections</td><td>Neon metrics</td><td>&gt; 80% of pool</td></tr>
+    <tr><td>Queue depth (client)</td><td>Scanner screen</td><td>Visible to volunteer; admin sees aggregate via scans lag</td></tr>
+  </tbody>
+</table>
+<p class="small">No PII in metrics or logs: request id, route, status, latency, reason code only.</p>
+
+<h2>6. Load test plan</h2>
+<h3>6.1 Scenarios (k6)</h3>
+<table>
+  <thead><tr><th>Scenario</th><th>Load</th><th>Duration</th><th>Mix</th><th>Pass criteria</th></tr></thead>
+  <tbody>
+    <tr><td>Smoke</td><td>1 VU</td><td>1 min</td><td>Full journey</td><td>0 errors</td></tr>
+    <tr><td>Event-start burst</td><td>Ramp 0&rarr;200 rps</td><td>5 min</td><td>80% dashboard, 10% login, 10% scans</td><td>p95 &lt; 500 ms, error &lt; 1%</td></tr>
+    <tr><td>Sustained event</td><td>50 rps</td><td>30 min</td><td>60% dashboard, 25% scans, 15% admin</td><td>p95 &lt; 300 ms, error &lt; 0.5%</td></tr>
+    <tr><td>Check-in concurrency</td><td>50 VUs same ticket</td><td>1 min</td><td>100% check-in</td><td>Exactly 1 award; others duplicate</td></tr>
+    <tr><td>Offline replay</td><td>500 queued scans</td><td>2 min</td><td>Replay with duplicate keys</td><td>0 double awards; 100% resolved</td></tr>
+    <tr><td>Soak</td><td>20 rps</td><td>2 h</td><td>Mixed</td><td>No memory growth &gt; 20%; no pool exhaustion</td></tr>
+  </tbody>
+</table>
+<h3>6.2 Instrumentation checklist</h3>
+<ul>
+  <li>Record: RPS achieved, p50/p95/p99, error rate by code, CPU and RSS of the backend, DB connections and slow queries, Redis ops.</li>
+  <li>Use a seeded test event with realistic data (800 students, 20,000 tickets/scans) &mdash; never production PII.</li>
+  <li>Run against the real free-tier deployment, not localhost, at least once.</li>
+  <li>Store the summary in <code>docs/load-results/</code> with date, commit, config and verdict.</li>
+</ul>
+<h3>6.3 Results (to fill)</h3>
+<table>
+  <thead><tr><th>Scenario</th><th>Target</th><th>Measured</th><th>Verdict</th></tr></thead>
+  <tbody>
+    <tr><td>Event-start burst</td><td>p95 &lt; 500 ms, err &lt; 1%</td><td>&mdash;</td><td><span class="tag warn">UNTESTED</span></td></tr>
+    <tr><td>Sustained event</td><td>p95 &lt; 300 ms, err &lt; 0.5%</td><td>&mdash;</td><td><span class="tag warn">UNTESTED</span></td></tr>
+    <tr><td>Check-in concurrency</td><td>1 award only</td><td>&mdash;</td><td><span class="tag warn">UNTESTED</span></td></tr>
+    <tr><td>Offline replay</td><td>0 double awards</td><td>&mdash;</td><td><span class="tag warn">UNTESTED</span></td></tr>
+    <tr><td>Soak</td><td>Stable memory/pool</td><td>&mdash;</td><td><span class="tag warn">UNTESTED</span></td></tr>
+  </tbody>
+</table>
+
+<h2>7. Scaling triggers</h2>
+<table>
+  <thead><tr><th>If measured&hellip;</th><th>Then</th><th>Cost</th></tr></thead>
+  <tbody>
+    <tr><td>p95 &gt; 500 ms at 50 rps</td><td>Move to Render 1 CPU / 2 GB or add a second instance</td><td>$25/mo</td></tr>
+    <tr><td>DB CPU saturated</td><td>Neon autoscaling or a larger CU allowance</td><td>Usage-based</td></tr>
+    <tr><td>Cold start hurts event start</td><td>Keep-alive + pre-warm; or paid instance for event week</td><td>$7/mo</td></tr>
+    <tr><td>Redis needed for limits</td><td>Upstash free is sufficient</td><td>$0</td></tr>
+    <tr><td>Bandwidth &gt; 5 GB</td><td>Cloudflare static hosting absorbs most; Neon paid egress</td><td>Minor</td></tr>
+  </tbody>
+</table>
+
+<h2>8. Event-day capacity checklist</h2>
+<ul>
+  <li>30&ndash;60 min before: warm the API, verify DB latency, open the event, run a real scan from each booth.</li>
+  <li>During: watch p95, error rate, check-in denials, DB connections; keep the runbook open.</li>
+  <li>Keep alive: external ping every 5 min; a phone hotspot as backup for the admin laptop.</li>
+  <li>If latency degrades: pause non-critical features (leaderboard cache refresh, exports) before pausing the event.</li>
+  <li>Do not deploy code during the event window.</li>
+</ul>
+
+<h2>9. Growth path: 800 &rarr; 100K</h2>
+<p>The current deployment is sized for 800. The code structure is deliberately scale-ready; the machinery is not deployed until a measured trigger fires. Full reasoning is in <b>10_Scale_Foundation</b>.</p>
+<table>
+  <thead><tr><th>Stage</th><th>API</th><th>Database</th><th>Cache / queue</th><th>Cost/mo</th></tr></thead>
+  <tbody>
+    <tr><td><b>800 (now)</b></td><td>1 instance, 2 workers, 10 connections</td><td>1 Neon primary</td><td>Optional Upstash; in-process jobs</td><td>$0&ndash;7</td></tr>
+    <tr><td><b>10K</b></td><td>2&ndash;3 instances + load balancer</td><td>PgBouncer, optional read replica</td><td>Redis + 1 worker</td><td>~$50&ndash;150</td></tr>
+    <tr><td><b>100K</b></td><td>Autoscaled 10&ndash;30 instances</td><td>Primary + 2 replicas, partitioned tables</td><td>Redis cluster + queue workers</td><td>~$500&ndash;2,000</td></tr>
+  </tbody>
+</table>
+<p><b>What does not change:</b> the check-in transaction, the event-scoped schema, the QR format, idempotency, cursor pagination, the stateless request model and the audit contract. Those are the foundations that make the ladder a deployment change rather than a rewrite.</p>
+<p><b>What stays at 800:</b> no Kubernetes, no Kafka, no sharding, no microservices, no multi-region. Each is listed with a trigger in the Scale Foundations document.</p>
+
+<div class="footer-note">QR Event Management &middot; Infrastructure &amp; Load v1.1 &middot; All capacity figures are estimates until measured; load-test results must be recorded with evidence.</div>
+</div>
+</body></html>

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Product Requirements Document - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Product Requirements Document (PRD)</p>
+  <h1>QR Event Management &amp; Scoring Platform</h1>
+  <p class="subtitle">Envision event edition &mdash; attendee registration, QR passes, booth check-in, scoring, administration and audit, designed for 800 attendees.</p>
+  <div class="meta">
+    <span><b>Version:</b> 1.0</span>
+    <span><b>Date:</b> 11 Dec 2026</span>
+    <span><b>Target:</b> 800 attendees, 3&ndash;4 colleges, ~10 booths, ~30 volunteers</span>
+    <span><b>Status:</b> Draft for review</span>
+  </div>
+</div>
+
+<h2>1. Overview</h2>
+<p>Envision is an inter-college fest where students earn points by participating at activity booths. Today, participation and scores are tracked manually, which causes queues, duplicate entries, arithmetic mistakes and slow results. This product replaces paper registers and spreadsheets with a QR-based pass and a deterministic backend that records every check-in once, under authorization, with a full audit trail.</p>
+<p>This PRD covers the backend/API/database product scope. Visual polish is secondary; correctness, security and offline resilience are primary.</p>
+
+<h2>2. Problem statement</h2>
+<ul>
+  <li>Manual registration and paper passes create long queues and illegible records.</li>
+  <li>The same student can be counted twice, or a score can be lost when a volunteer's phone has no network.</li>
+  <li>Cross-college totals are calculated by hand, so the winning college can be wrong or delayed.</li>
+  <li>There is no reliable answer to &ldquo;who awarded this point, when, and why?&rdquo; when a dispute occurs.</li>
+  <li>Personal data (phone, email) ends up on printed sheets and in screenshots.</li>
+</ul>
+
+<h2>3. Goals and non-goals</h2>
+<h3>Goals</h3>
+<ul>
+  <li><b>G1</b> &mdash; A student can register and show a working QR pass in under two minutes.</li>
+  <li><b>G2</b> &mdash; A volunteer can scan and award points in under five seconds of server time, even on a weak network.</li>
+  <li><b>G3</b> &mdash; No ticket can be awarded twice for the same booth and award type, under any retry or concurrency.</li>
+  <li><b>G4</b> &mdash; Every award, void, reissue and admin change is attributable and auditable.</li>
+  <li><b>G5</b> &mdash; The event runs at 800 attendees on free-tier infrastructure with a documented fallback.</li>
+  <li><b>G6</b> &mdash; No attendee PII appears in QR payloads, logs or assistant context.</li>
+</ul>
+<h3>Non-goals (this release)</h3>
+<ul>
+  <li>Public leaderboards or individual student rankings (admin-only by design).</li>
+  <li>Email or SMS delivery of tickets &mdash; the QR lives on the dashboard.</li>
+  <li>Payments or ticket sales.</li>
+  <li>Native mobile apps &mdash; a mobile web PWA is the delivery vehicle.</li>
+  <li>AI-generated UI or an AI agent in the check-in path.</li>
+  <li>Multi-day/multi-tenant billing; organizations exist only as an isolation seam.</li>
+</ul>
+
+<h2>4. Personas and roles</h2>
+<table>
+  <thead><tr><th>Role</th><th>Who</th><th>Can do</th><th>Cannot do</th></tr></thead>
+  <tbody>
+    <tr><td>Student / attendee</td><td>Participant from one of 3&ndash;4 colleges</td><td>Register, log in, view own QR, points and scan history</td><td>See other students' scores, leaderboard, or admin data</td></tr>
+    <tr><td>Volunteer / operator</td><td>Booth staff, one booth each</td><td>Scan for their booth, award Visit or Win, see own scans</td><td>Scan for another booth, edit scores, manage event</td></tr>
+    <tr><td>Admin</td><td>Event organizer</td><td>Manage colleges, booths, volunteers, students, scans, event state, exports, leaderboard, audit</td><td>&mdash; (full event scope)</td></tr>
+    <tr><td>Help desk</td><td>Admin or trusted staff</td><td>Look up a student, show their QR, edit contact details</td><td>See passwords</td></tr>
+  </tbody>
+</table>
+
+<h2>5. Scale and environment</h2>
+<table>
+  <tbody>
+    <tr><th style="width:32%">Attendees</th><td>800 (design), max 1,000 with headroom</td></tr>
+    <tr><th>Colleges</th><td>3&ndash;4</td></tr>
+    <tr><th>Booths / games</th><td>~10</td></tr>
+    <tr><th>Volunteers</th><td>~30 concurrent scanners at peak</td></tr>
+    <tr><th>Devices</th><td>Low-end Android phones, one-handed use, outdoors</td></tr>
+    <tr><th>Network</th><td>Congested campus Wi-Fi or patchy mobile data</td></tr>
+    <tr><th>Peak API</th><td>50 req/s sustained, 200 req/s burst (design target)</td></tr>
+    <tr><th>Availability window</th><td>Event day, ~8&ndash;10 hours, with check-in critical path</td></tr>
+  </tbody>
+</table>
+
+<h2>6. User journeys</h2>
+<h3>6.1 Student registration</h3>
+<ol>
+  <li>Student opens the site and selects their college.</li>
+  <li>They enter name, class, email and 10-digit phone.</li>
+  <li>The server validates uniqueness (phone, email, code), creates the student and issues a ticket.</li>
+  <li>The dashboard immediately shows the QR and student code (e.g. ENV-00421).</li>
+  <li>If registration is in roster mode, unlisted college+phone pairs are rejected with a help-desk message.</li>
+</ol>
+<h3>6.2 Booth check-in</h3>
+<ol>
+  <li>Volunteer logs in and sees their booth and the event state.</li>
+  <li>They scan a student QR (or type the student code if the camera fails).</li>
+  <li>The app generates an idempotency key and queues the scan locally before sending.</li>
+  <li>The server validates the QR proof, ticket state, event scope and operator booth, then awards Visit or Win exactly once.</li>
+  <li>The volunteer sees a green &ldquo;Awarded&rdquo;, amber &ldquo;Already counted&rdquo;, or red reason banner.</li>
+</ol>
+<h3>6.3 Offline scan</h3>
+<ol>
+  <li>No network: the scan is stored in IndexedDB as queued, with its idempotency key.</li>
+  <li>The scanner stays usable; the queue count is visible.</li>
+  <li>On reconnect (or &ldquo;Retry now&rdquo;), queued scans replay in order with exponential backoff.</li>
+  <li>Replaying the same key returns the original result and is marked synced, not failed.</li>
+  <li>Final errors (paused event, student not found) remain visible with the reason.</li>
+</ol>
+<h3>6.4 Revocation and reissue</h3>
+<ol>
+  <li>Admin voids a wrong scan with a required reason; points are removed but the row remains.</li>
+  <li>The student can be scanned again for that booth and type.</li>
+  <li>Lost phone: admin reissues the ticket; the old QR becomes invalid and the dashboard shows the new one.</li>
+</ol>
+
+<h2>7. Functional requirements</h2>
+<p>Priority: <span class="tag bad">P0</span> must ship for the event, <span class="tag warn">P1</span> should ship, <span class="tag info">P2</span> later. Each requirement has an acceptance criterion that can be tested.</p>
+
+<h3>7.1 Event and college management</h3>
+<table>
+  <thead><tr><th>ID</th><th>Requirement</th><th>Acceptance criteria</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-EVT-01</td><td>Create and configure an event with name, dates, timezone, status and registration mode.</td><td>Admin creates an event; it appears in the admin list; status is one of Draft/Live/Paused/Closed.</td><td>P0</td></tr>
+    <tr><td>FR-EVT-02</td><td>Event kill switch: Live &rarr; Paused &rarr; Closed.</td><td>While Paused, the check-in API refuses scans with a clear reason and audits the refusal; resuming works.</td><td>P0</td></tr>
+    <tr><td>FR-EVT-03</td><td>Registration mode: Open or Roster.</td><td>In Roster mode, only uploaded college+phone pairs can register; others get a help-desk message.</td><td>P1</td></tr>
+    <tr><td>FR-COL-01</td><td>Admin manages colleges (name, code, active) within the event.</td><td>College code is unique per event; deactivated colleges disappear from registration.</td><td>P0</td></tr>
+    <tr><td>FR-BTH-01</td><td>Admin manages booths (name, location, visit points, win points, active).</td><td>Points are non-negative integers; inactive booths reject scans.</td><td>P0</td></tr>
+  </tbody>
+</table>
+
+<h3>7.2 Attendee registration and tickets</h3>
+<table>
+  <thead><tr><th>ID</th><th>Requirement</th><th>Acceptance criteria</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-ATT-01</td><td>Register an attendee with name, college, class, email, 10-digit phone.</td><td>Valid input creates one attendee and one active ticket; response excludes password-like fields.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-02</td><td>Enforce uniqueness of phone, email and student code per event.</td><td>A second registration with the same phone returns 409 with a friendly message; no duplicate row.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-03</td><td>Issue a QR payload containing no PII.</td><td>Decoded payload contains only a version, opaque ticket id, expiry and proof; no name/phone/email/college.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-04</td><td>Store ticket secrets hashed.</td><td>Database contains no plaintext ticket secret; validation works via hash comparison.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-05</td><td>Student login with college code + phone.</td><td>Correct pair returns a session; wrong pair returns a generic 401; repeated failures return 429.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-06</td><td>Dashboard shows QR, code, total points, own scan history.</td><td>Only the authenticated student's data is returned; no rank or leaderboard fields.</td><td>P0</td></tr>
+    <tr><td>FR-ATT-07</td><td>Admin can search, view, edit and re-display a student's QR.</td><td>Search by code, phone, email or name; edits are audited.</td><td>P1</td></tr>
+  </tbody>
+</table>
+
+<h3>7.3 Volunteer and check-in</h3>
+<table>
+  <thead><tr><th>ID</th><th>Requirement</th><th>Acceptance criteria</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-VOL-01</td><td>Admin creates volunteers bound to one booth, with generated credentials shown once.</td><td>Password is displayed exactly once and stored hashed; volunteer cannot change booth.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-01</td><td>Validate a QR scan server-side: proof, event, ticket state, expiry, revocation, booth, operator.</td><td>Each invalid condition returns a distinct problem-detail code and an audit row.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-02</td><td>Award Visit or Win points exactly once per ticket, booth and type.</td><td>Second request returns 200/409 with &ldquo;already counted&rdquo;; no second points row.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-03</td><td>Idempotent retries using a client idempotency key.</td><td>Same key returns the original outcome; different key for an already-awarded ticket is a duplicate, not an error.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-04</td><td>Concurrency-safe under two simultaneous scans.</td><td>Exactly one award row exists; the loser receives &ldquo;already counted&rdquo;.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-05</td><td>Offline queue in the scanner.</td><td>Scans survive reload and logout; replay is ordered; retryable vs final errors are distinguished.</td><td>P1</td></tr>
+    <tr><td>FR-CHK-06</td><td>Admin void with reason.</td><td>Voided scan no longer counts; row remains; the same award can be redone.</td><td>P0</td></tr>
+    <tr><td>FR-CHK-07</td><td>Ticket reissue/revocation.</td><td>Old QR fails with &ldquo;revoked&rdquo;; new QR works; both actions audited.</td><td>P1</td></tr>
+  </tbody>
+</table>
+
+<h3>7.4 Administration, reporting and audit</h3>
+<table>
+  <thead><tr><th>ID</th><th>Requirement</th><th>Acceptance criteria</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-ADM-01</td><td>Admin dashboard: students, scans, voided scans, active volunteers, per-booth counts, event state.</td><td>Numbers reconcile with the database aggregates.</td><td>P1</td></tr>
+    <tr><td>FR-ADM-02</td><td>Admin-only college leaderboard.</td><td>Student/volunteer session receives 403; admin sees college totals.</td><td>P0</td></tr>
+    <tr><td>FR-ADM-03</td><td>Exports: winners, students, scans (CSV/zip).</td><td>Export is audited; CSV cells are escaped against formula injection; PII only for admin.</td><td>P1</td></tr>
+    <tr><td>FR-ADM-04</td><td>Immutable audit log for issuance, revocation, check-in, void, reissue, settings and exports.</td><td>Each entry has actor, action, entity, timestamp, request id and outcome; no secrets or PII values.</td><td>P0</td></tr>
+    <tr><td>FR-ADM-05</td><td>Rate limiting on login, registration, ticket lookup, QR validation and admin mutations.</td><td>Limits return 429 with Retry-After; normal volunteer speed is unaffected.</td><td>P0</td></tr>
+  </tbody>
+</table>
+
+<h3>7.5 Optional AI operations assistant</h3>
+<table>
+  <thead><tr><th>ID</th><th>Requirement</th><th>Acceptance criteria</th><th>Priority</th></tr></thead>
+  <tbody>
+    <tr><td>FR-AI-01</td><td>Read-only allowlisted tools for summaries, attendee search, ticket explanation and check-in reports.</td><td>Tools are parameterized, event-scoped and cite the source record; no raw SQL.</td><td>P2</td></tr>
+    <tr><td>FR-AI-02</td><td>Mutations require explicit human confirmation through the normal API.</td><td>The assistant cannot issue credentials or bypass check-in.</td><td>P2</td></tr>
+  </tbody>
+</table>
+
+<h2>8. Non-functional requirements</h2>
+<table>
+  <thead><tr><th>ID</th><th>Category</th><th>Requirement</th><th>Verification</th></tr></thead>
+  <tbody>
+    <tr><td>NFR-01</td><td>Performance</td><td>API p95 &lt; 300 ms; check-in p95 &lt; 500 ms at 50 rps.</td><td>k6 load test on the real deployment</td></tr>
+    <tr><td>NFR-02</td><td>Reliability</td><td>No lost scan: a queued scan survives app reload and logout.</td><td>Offline queue unit tests + device test</td></tr>
+    <tr><td>NFR-03</td><td>Integrity</td><td>Zero double awards under concurrent scans and retries.</td><td>Concurrency integration test</td></tr>
+    <tr><td>NFR-04</td><td>Security</td><td>All authorization enforced server-side; no client-supplied role, event or operator id trusted.</td><td>Cross-event and role-escalation tests</td></tr>
+    <tr><td>NFR-05</td><td>Privacy</td><td>No PII in QR payloads, application logs, traces or assistant context.</td><td>Log/QR inspection test</td></tr>
+    <tr><td>NFR-06</td><td>Usability</td><td>Volunteer can complete a scan in &le; 3 taps after camera read; tap targets &ge; 48 px.</td><td>Usability check on a low-end phone</td></tr>
+    <tr><td>NFR-07</td><td>Portability</td><td>Runs on a 512 MB instance with &le; 10 database connections.</td><td>Deploy to free tier and measure</td></tr>
+    <tr><td>NFR-08</td><td>Observability</td><td>Structured logs, request ids, health endpoint, error alerts.</td><td>Runbook drill</td></tr>
+    <tr><td>NFR-09</td><td>Recoverability</td><td>Database backup/export before event; documented restore.</td><td>Restore drill</td></tr>
+    <tr><td>NFR-10</td><td>Compliance</td><td>Data minimization; phone masked on non-admin screens; exports protected.</td><td>UI and API review</td></tr>
+  </tbody>
+</table>
+
+<h2>9. Success metrics</h2>
+<table>
+  <thead><tr><th>Metric</th><th>Target</th><th>How measured</th></tr></thead>
+  <tbody>
+    <tr><td>Registration completion</td><td>&ge; 95% of started registrations</td><td>Funnel events (no PII)</td></tr>
+    <tr><td>Check-in success rate</td><td>&ge; 99% of valid scans</td><td>Audit outcomes</td></tr>
+    <tr><td>Double awards</td><td>0</td><td>Unique constraint + audit reconciliation</td></tr>
+    <tr><td>Scan-to-result p95</td><td>&le; 2 s on venue network</td><td>Client timing + server latency</td></tr>
+    <tr><td>Queued scans recovered</td><td>100% after reconnect</td><td>Queue state telemetry</td></tr>
+    <tr><td>Unauthorized access attempts blocked</td><td>100%</td><td>Security test suite</td></tr>
+    <tr><td>Infrastructure cost</td><td>&#8377;0 required</td><td>Provider billing</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Release plan</h2>
+<ol>
+  <li><b>Spec freeze</b> &mdash; this PRD, specs sheet and system design approved.</li>
+  <li><b>Core slice</b> &mdash; registration &rarr; ticket &rarr; QR &rarr; check-in &rarr; audit, with tests.</li>
+  <li><b>Operator slice</b> &mdash; volunteer scanner + offline queue, admin console, revocation.</li>
+  <li><b>Hardening</b> &mdash; rate limits, exports, leaderboard, monitoring, runbook.</li>
+  <li><b>Event rehearsal</b> &mdash; load test with the 800-person profile, failure drill, day-of checklist.</li>
+</ol>
+
+<h2>11. Risks and open questions</h2>
+<table>
+  <thead><tr><th>Risk / question</th><th>Mitigation / owner</th></tr></thead>
+  <tbody>
+    <tr><td>Free backend instance sleeps on event day</td><td>Keep-alive + warm-up; optional $7 tier for the event week</td></tr>
+    <tr><td>Venue network is worse than expected</td><td>Offline queue; manual code entry; printed backup of student codes</td></tr>
+    <tr><td>Students share QR screenshots</td><td>Short-lived proof, revoke/reissue, help-desk spot checks</td></tr>
+    <tr><td>Tie handling for the winning college</td><td>Product decision needed before leaderboard ships</td></tr>
+    <tr><td>Score dispute policy</td><td>Audit log + void reason + admin sign-off</td></tr>
+    <tr><td>Whether the existing backend is MongoDB or PostgreSQL</td><td>Inspect repository before schema work; PRD is storage-agnostic</td></tr>
+  </tbody>
+</table>
+
+<h2>12. Glossary</h2>
+<table>
+  <tbody>
+    <tr><th>Ticket</th><td>A student's event pass; has a state (active, revoked, reissued) and a hashed secret.</td></tr>
+    <tr><th>QR payload</th><td>The string encoded in the QR image: version, opaque ticket id, expiry, proof. No PII.</td></tr>
+    <tr><th>Check-in</th><td>One award attempt at a booth for a ticket and type (Visit/Win).</td></tr>
+    <tr><th>Idempotency key</th><td>Client-generated UUID that makes retries return the original result.</td></tr>
+    <tr><th>Void</th><td>Admin cancellation of an award; the row remains for audit and the award can be redone.</td></tr>
+    <tr><th>Roster mode</th><td>Registration restricted to pre-uploaded college+phone pairs.</td></tr>
+  </tbody>
+</table>
+
+<div class="footer-note">QR Event Management &middot; PRD v1.0 &middot; 11 Dec 2026 &middot; Companion to the Research Blueprint, Specs Sheet, System Flow and System Design.</div>
+
+</div>
+</body></html>

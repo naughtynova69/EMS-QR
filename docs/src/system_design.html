@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>System Design - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">System Design</p>
+  <h1>Architecture, data model and invariants</h1>
+  <p class="subtitle">How the QR event platform is built for 800 attendees: components, schema, API contract, security boundaries, concurrency and failure behaviour.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Scope:</b> Backend/API/database</span></div>
+</div>
+
+<h2>1. Design drivers</h2>
+<table>
+  <thead><tr><th>Driver</th><th>Design response</th></tr></thead>
+  <tbody>
+    <tr><td>Correctness of scores</td><td>Database-enforced uniqueness + one transaction per check-in</td></tr>
+    <tr><td>Unreliable venue network</td><td>Offline-first scanner queue; idempotent replay</td></tr>
+    <tr><td>Low-end phones, one hand</td><td>Small PWA bundle; scanner lazy-loaded; large tap targets</td></tr>
+    <tr><td>Free-tier hosting</td><td>Single small FastAPI instance, pooled DB connections, optional Redis</td></tr>
+    <tr><td>Privacy</td><td>Opaque QR, hashed secrets, redacted logs, minimal API responses</td></tr>
+    <tr><td>Operator accountability</td><td>Append-only audit for every state change and every failed attempt</td></tr>
+    <tr><td>Optional AI</td><td>Separate read-mostly service with allowlisted tools; no access to check-in internals</td></tr>
+  </tbody>
+</table>
+
+<h2>2. System context</h2>
+<div class="avoid">
+<pre><code>                         ┌──────────────────────────────┐
+                         │  Student / Volunteer / Admin │
+                         │  browser (PWA, camera)       │
+                         └───────────────┬──────────────┘
+                                         │ HTTPS, same origin
+                         ┌───────────────▼──────────────┐
+                         │  Cloudflare Pages (static)   │
+                         │  React + Vite + PWA shell    │
+                         └───────────────┬──────────────┘
+                                         │ /api/*  (JSON, cookies)
+                         ┌───────────────▼──────────────┐
+                         │  FastAPI application         │
+                         │  auth · QR · check-in · admin│
+                         └───────┬───────────────┬──────┘
+                                 │               │
+                    ┌────────────▼─────┐   ┌─────▼─────────────┐
+                    │ PostgreSQL       │   │ Redis (optional)  │
+                    │ source of truth  │   │ rate limits/cache │
+                    └──────────────────┘   └───────────────────┘
+
+   Optional, off the critical path:
+   Admin ──> Operations assistant ──> allowlisted read-only tools ──> API</code></pre>
+</div>
+
+<h2>3. Component responsibilities</h2>
+<table>
+  <thead><tr><th>Component</th><th>Responsibility</th><th>Must never</th></tr></thead>
+  <tbody>
+    <tr><td>Web client (PWA)</td><td>Render QR, capture scans, queue offline, present results</td><td>Decide validity or points; trust local state</td></tr>
+    <tr><td>API: auth</td><td>Sessions, role checks, event scoping</td><td>Trust client-supplied role/event/operator ids</td></tr>
+    <tr><td>API: tickets</td><td>Issue, display, revoke, reissue, hash verification</td><td>Store plaintext secrets or put PII in QR</td></tr>
+    <tr><td>API: check-in</td><td>Validate gates, award once, audit, return outcome</td><td>Call an LLM; retry into a double award</td></tr>
+    <tr><td>API: admin</td><td>CRUD, event controls, void, exports, leaderboard</td><td>Allow cross-event access; skip audit</td></tr>
+    <tr><td>PostgreSQL</td><td>Source of truth, constraints, transactions</td><td>Be bypassed by the assistant</td></tr>
+    <tr><td>Redis (optional)</td><td>Shared rate-limit counters, short-lived cache</td><td>Hold authoritative ticket or score state</td></tr>
+    <tr><td>Assistant (optional)</td><td>Summaries and reports via tools</td><td>Validate QR, write scores, run SQL</td></tr>
+  </tbody>
+</table>
+
+<h2>4. Data model</h2>
+<p>Core entities and the invariant each one protects. Types are PostgreSQL-oriented; the same shape maps to MongoDB with unique indexes if that backend is retained.</p>
+
+<h3>4.1 events</h3>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Constraint / note</th></tr></thead>
+  <tbody>
+    <tr><td>id</td><td>uuid PK</td><td>Server-generated</td></tr>
+    <tr><td>name, slug</td><td>text</td><td>slug unique</td></tr>
+    <tr><td>status</td><td>enum</td><td><code>draft|live|paused|closed</code></td></tr>
+    <tr><td>registration_mode</td><td>enum</td><td><code>open|roster</code></td></tr>
+    <tr><td>starts_at, ends_at</td><td>timestamptz</td><td>Check-in requires now within event window</td></tr>
+    <tr><td>timezone</td><td>text</td><td>Display only</td></tr>
+    <tr><td>created_at, updated_at</td><td>timestamptz</td><td>Server clock</td></tr>
+  </tbody>
+</table>
+<p class="small"><b>Invariant:</b> all child rows carry <code>event_id</code>; every query filters by the authenticated actor's event. Cross-event access is denied at the repository layer and tested.</p>
+
+<h3>4.2 colleges, booths, operators</h3>
+<table>
+  <thead><tr><th>Table</th><th>Key columns</th><th>Constraints</th></tr></thead>
+  <tbody>
+    <tr><td>colleges</td><td>id, event_id, name, code, active</td><td><code>UNIQUE(event_id, code)</code></td></tr>
+    <tr><td>booths</td><td>id, event_id, name, location, visit_points, win_points, active</td><td><code>UNIQUE(event_id, name)</code>; points &ge; 0</td></tr>
+    <tr><td>operators</td><td>id, event_id, booth_id, login_id, password_hash, role, active</td><td><code>UNIQUE(event_id, login_id)</code>; volunteer has exactly one booth; <code>ON DELETE RESTRICT</code> on booth</td></tr>
+  </tbody>
+</table>
+
+<h3>4.3 attendees</h3>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Constraint / note</th></tr></thead>
+  <tbody>
+    <tr><td>id</td><td>uuid PK</td><td></td></tr>
+    <tr><td>event_id</td><td>uuid FK</td><td><code>ON DELETE CASCADE</code></td></tr>
+    <tr><td>college_id</td><td>uuid FK</td><td><code>ON DELETE RESTRICT</code></td></tr>
+    <tr><td>name, class</td><td>text</td><td></td></tr>
+    <tr><td>email</td><td>citext</td><td><code>UNIQUE(event_id, email)</code></td></tr>
+    <tr><td>phone</td><td>text</td><td><code>UNIQUE(event_id, phone)</code>; normalized 10 digits</td></tr>
+    <tr><td>code</td><td>text</td><td><code>UNIQUE(event_id, code)</code> e.g. ENV-00421</td></tr>
+    <tr><td>created_at</td><td>timestamptz</td><td></td></tr>
+  </tbody>
+</table>
+<p class="small"><b>Invariant:</b> one attendee per phone/email per event; college must belong to the same event (enforced by composite FK or application check inside the transaction).</p>
+
+<h3>4.4 tickets</h3>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Constraint / note</th></tr></thead>
+  <tbody>
+    <tr><td>id</td><td>uuid PK</td><td>Public opaque ticket id used in QR</td></tr>
+    <tr><td>event_id, attendee_id</td><td>uuid FK</td><td><code>ON DELETE CASCADE</code></td></tr>
+    <tr><td>secret_hash</td><td>bytea</td><td>HMAC-SHA256(secret, pepper); never plaintext</td></tr>
+    <tr><td>version</td><td>int</td><td>Incremented on reissue</td></tr>
+    <tr><td>status</td><td>enum</td><td><code>active|revoked|expired</code></td></tr>
+    <tr><td>issued_at, expires_at, revoked_at</td><td>timestamptz</td><td></td></tr>
+  </tbody>
+</table>
+<p class="small"><b>Invariant:</b> one active ticket per attendee via <code>UNIQUE(attendee_id) WHERE status='active'</code> (partial index). Revocation is immediate because validation reads status, never a cached copy.</p>
+
+<h3>4.5 check_ins (awards)</h3>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Constraint / note</th></tr></thead>
+  <tbody>
+    <tr><td>id</td><td>uuid PK</td><td></td></tr>
+    <tr><td>event_id, ticket_id, booth_id, operator_id</td><td>uuid FK</td><td>All <code>ON DELETE RESTRICT</code></td></tr>
+    <tr><td>type</td><td>enum</td><td><code>visit|win</code></td></tr>
+    <tr><td>points</td><td>int</td><td>Snapshot of booth points at award time</td></tr>
+    <tr><td>idempotency_key</td><td>uuid</td><td><code>UNIQUE(event_id, idempotency_key)</code></td></tr>
+    <tr><td>created_at</td><td>timestamptz</td><td></td></tr>
+    <tr><td>voided_at, voided_by, void_reason</td><td></td><td>Null when valid</td></tr>
+  </tbody>
+</table>
+<pre><code>-- The invariant that makes double awards impossible:
+CREATE UNIQUE INDEX uq_checkin_live
+  ON check_ins (ticket_id, booth_id, type)
+  WHERE voided_at IS NULL;</code></pre>
+<p class="small"><b>Invariant:</b> at most one live award per ticket+booth+type. A void frees the slot for a legitimate retry. The idempotency key makes network retries return the original row.</p>
+
+<h3>4.6 audit_events</h3>
+<table>
+  <thead><tr><th>Column</th><th>Type</th><th>Note</th></tr></thead>
+  <tbody>
+    <tr><td>id, event_id</td><td>uuid</td><td></td></tr>
+    <tr><td>actor_type, actor_id</td><td>text/uuid</td><td>student, volunteer, admin, system</td></tr>
+    <tr><td>action</td><td>text</td><td>ticket.issued, checkin.success, checkin.duplicate, checkin.denied, checkin.voided, ticket.reissued, settings.changed, export.created ...</td></tr>
+    <tr><td>entity_type, entity_id</td><td>text/uuid</td><td>What changed</td></tr>
+    <tr><td>outcome</td><td>text</td><td>success | denied | error</td></tr>
+    <tr><td>reason_code</td><td>text</td><td>Machine-readable denial reason</td></tr>
+    <tr><td>metadata</td><td>jsonb</td><td><b>Redacted</b>: ids, counts, state transitions only</td></tr>
+    <tr><td>request_id, ip_hash, created_at</td><td></td><td>No raw IP, no PII</td></tr>
+  </tbody>
+</table>
+<p class="small">Append-only: no UPDATE/DELETE grant for the application role. Retention for the event plus 90 days.</p>
+
+<h2>5. QR and ticket design</h2>
+<h3>5.1 Payload format</h3>
+<pre><code>env1.&lt;ticket_id&gt;.&lt;expiry_epoch&gt;.&lt;nonce&gt;.&lt;proof&gt;
+
+proof = base64url( HMAC-SHA256(QR_SECRET, "env1|ticket_id|expiry|nonce")[0:16] )</code></pre>
+<ul>
+  <li><b>No PII:</b> no name, phone, email, college or student code in the QR.</li>
+  <li><b>Opaque:</b> ticket_id is a random UUID; proof is keyed; guessing is infeasible.</li>
+  <li><b>Short-lived:</b> expiry defaults to 15 minutes, refreshed by the dashboard. A screenshot expires; a live dashboard keeps working.</li>
+  <li><b>Revocable:</b> proof validity never overrides ticket status. Revocation wins.</li>
+  <li><b>Rotating:</b> QR_SECRET rotation invalidates all old QR payloads; dashboards re-render.</li>
+</ul>
+<h3>5.2 Validation order (always server-side)</h3>
+<ol>
+  <li>Parse the payload; reject malformed input with a generic error.</li>
+  <li>Verify HMAC and expiry (constant-time compare).</li>
+  <li>Load the ticket by id; verify it belongs to the operator's event.</li>
+  <li>Verify ticket status is active and not past expiry.</li>
+  <li>Verify event is live.</li>
+  <li>Verify the operator is active and assigned to the booth in the request.</li>
+  <li>Attempt the award inside a transaction; unique conflict means duplicate.</li>
+  <li>Audit the outcome &mdash; success, duplicate or denial &mdash; with a reason code.</li>
+</ol>
+
+<h2>6. API design</h2>
+<p>REST, JSON, cookie sessions, <code>application/problem+json</code> errors (RFC 9457), cursor pagination, idempotency keys on retryable mutations.</p>
+<table>
+  <thead><tr><th>Group</th><th>Endpoints (representative)</th><th>Actor / auth</th></tr></thead>
+  <tbody>
+    <tr><td>Public</td><td><code>GET /api/colleges</code>, <code>GET /api/event/status</code></td><td>Anonymous, rate limited</td></tr>
+    <tr><td>Student auth</td><td><code>POST /api/student/register</code>, <code>POST /api/student/login</code>, <code>GET /api/me</code>, <code>POST /api/logout</code></td><td>Student session</td></tr>
+    <tr><td>Volunteer</td><td><code>POST /api/volunteer/login</code>, <code>POST /api/checkin</code>, <code>GET /api/volunteer/scans</code></td><td>Volunteer session</td></tr>
+    <tr><td>Admin</td><td><code>/api/admin/{colleges,booths,volunteers,students,scans,event,exports,audit}</code>, <code>GET /api/admin/leaderboard</code></td><td>Admin session, event-scoped</td></tr>
+  </tbody>
+</table>
+<pre><code>POST /api/checkin
+Idempotency-Key: 5f0c...   (client UUID)
+{ "qr_payload": "env1...", "booth_id": "...", "type": "win" }
+
+201 awarded:  { "outcome": "awarded",  "points": 10, "checkin_id": "..." }
+200 duplicate:{ "outcome": "duplicate","points": 10, "checkin_id": "..." }
+409 denied:   problem+json { "code": "TICKET_REVOKED", "detail": "..." }
+429 limited:  Retry-After: 30</code></pre>
+<p class="small"><b>Error codes:</b> INVALID_QR, MALFORMED_QR, QR_EXPIRED, TICKET_REVOKED, TICKET_REISSUED, EVENT_NOT_LIVE, BOOTH_MISMATCH, OPERATOR_DISABLED, STUDENT_NOT_FOUND, ALREADY_COUNTED, RATE_LIMITED, UNAUTHENTICATED, FORBIDDEN. Every 4xx includes a request id and never echoes PII.</p>
+
+<h2>7. Authentication and authorization</h2>
+<ul>
+  <li>Cookie sessions: <code>HttpOnly; Secure; SameSite=Lax</code>, same-origin deployment. No tokens in localStorage.</li>
+  <li>Passwords: Argon2id (or bcrypt cost &ge; 12); student login is college code + phone with strict rate limiting.</li>
+  <li>CSRF protection for cookie-authenticated mutations; origin check.</li>
+  <li>Authorization matrix enforced in one dependency layer, then re-checked at the repository boundary with <code>event_id</code>.</li>
+  <li>Volunteers are bound to one booth; the request's booth must match. Admin actions require admin role for the same event.</li>
+  <li>Never trust: event id, operator id, role, points, ticket state, student id from the client.</li>
+</ul>
+
+<h2>8. Check-in transaction</h2>
+<pre><code>BEGIN;
+  SELECT t.*, e.status AS event_status
+    FROM tickets t JOIN events e ON e.id = t.event_id
+   WHERE t.id = :ticket_id
+     FOR UPDATE OF t;                    -- serialize concurrent scans
+
+  -- validate event live, ticket active, not expired, booth in event
+
+  INSERT INTO check_ins (id, event_id, ticket_id, booth_id, operator_id,
+                         type, points, idempotency_key)
+  VALUES (...)
+  ON CONFLICT (ticket_id, booth_id, type) WHERE voided_at IS NULL
+  DO NOTHING
+  RETURNING *;
+
+  -- if no row returned: duplicate (or idempotent replay lookup)
+  INSERT INTO audit_events (...);
+
+COMMIT;</code></pre>
+<p><b>Properties:</b> atomic (award + audit commit together), idempotent (key lookup first), race-safe (row lock + unique index), auditable (every branch writes a row), bounded (single round trip, no external calls).</p>
+
+<h2>9. Caching and rate limiting</h2>
+<table>
+  <thead><tr><th>Concern</th><th>Approach</th><th>Fallback if Redis is down</th></tr></thead>
+  <tbody>
+    <tr><td>Rate limits</td><td>Upstash Redis fixed/sliding window per IP + account</td><td>Fail open with logging; DB auth limits remain</td></tr>
+    <tr><td>Leaderboard</td><td>Short TTL cache (10 s), invalidated on award/void</td><td>Query PostgreSQL directly</td></tr>
+    <tr><td>College list</td><td>HTTP cache 60 s</td><td>Direct query</td></tr>
+  </tbody>
+</table>
+<p class="small">Limits: login 5/min/account, register 3/min/IP, QR validation 30/min/volunteer (well above human scan speed), admin mutations 60/min. 429 always includes Retry-After.</p>
+
+<h2>10. Deployment topology</h2>
+<table>
+  <thead><tr><th>Layer</th><th>Choice</th><th>Config</th></tr></thead>
+  <tbody>
+    <tr><td>Frontend</td><td>Cloudflare Pages</td><td>Static build; PWA; same-origin proxy to API</td></tr>
+    <tr><td>Backend</td><td>Render Web Service</td><td>1 instance, 512 MB, uvicorn 2 workers, health endpoint</td></tr>
+    <tr><td>Database</td><td>Neon Postgres</td><td>Pooled connection string, pool 5 + overflow 5, statement timeout 5 s</td></tr>
+    <tr><td>Cache</td><td>Upstash Redis (optional)</td><td>Single region next to backend</td></tr>
+    <tr><td>Secrets</td><td>Render env vars</td><td>JWT_SECRET, QR_SECRET (different), DB URL, Redis URL</td></tr>
+    <tr><td>CI</td><td>GitHub Actions</td><td>Lint, unit, integration, migration test; deploy on tag</td></tr>
+    <tr><td>Monitoring</td><td>Uptime check + Sentry free</td><td>Alert to on-call phone; no PII in events</td></tr>
+  </tbody>
+</table>
+<p class="small">Rolling deployment: backwards-compatible migrations only (expand &rarr; migrate &rarr; contract), additive columns first, no destructive change in the same release.</p>
+
+<h2>11. Failure modes and degradation</h2>
+<table>
+  <thead><tr><th>Failure</th><th>Behaviour</th><th>Rationale</th></tr></thead>
+  <tbody>
+    <tr><td>Database down</td><td>Check-in returns 503; client queues; no award is invented</td><td>Fail closed on integrity</td></tr>
+    <tr><td>Redis down</td><td>Rate limit fails open; leaderboard queries DB</td><td>Availability of non-critical features</td></tr>
+    <tr><td>Backend instance restart</td><td>Stateless API; queued client scans replay</td><td>No in-memory state</td></tr>
+    <tr><td>Duplicate request</td><td>Idempotency key returns original result</td><td>Safe retries</td></tr>
+    <tr><td>Two concurrent scans</td><td>One award; the other gets duplicate</td><td>Unique index + row lock</td></tr>
+    <tr><td>Clock skew</td><td>Expiry checked server-side only</td><td>Client clock untrusted</td></tr>
+    <tr><td>Provider outage</td><td>Runbook: local fallback + tunnel, pre-exported data</td><td>Event continuity</td></tr>
+  </tbody>
+</table>
+
+<h2>12. Security threat model (abridged)</h2>
+<table>
+  <thead><tr><th>Threat</th><th>Control</th><th>Test</th></tr></thead>
+  <tbody>
+    <tr><td>Forged QR</td><td>HMAC proof + ticket state</td><td>Tampered payload rejected</td></tr>
+    <tr><td>Replay of old QR</td><td>Expiry + revocation + reissue version</td><td>Expired/revoked payload rejected</td></tr>
+    <tr><td>Cross-event access</td><td>event_id scoping in every query</td><td>Operator A cannot read event B</td></tr>
+    <tr><td>Role escalation</td><td>Server-derived role; no client role</td><td>Student/volunteer get 403 on admin routes</td></tr>
+    <tr><td>Double award</td><td>Unique index + transaction</td><td>Concurrent scan test</td></tr>
+    <tr><td>PII leakage</td><td>No PII in QR/logs; response shaping</td><td>Decode QR; grep logs</td></tr>
+    <tr><td>Credential stuffing</td><td>Rate limit + generic errors</td><td>429 after threshold</td></tr>
+    <tr><td>Prompt injection into assistant</td><td>Allowlisted tools; retrieved text untrusted</td><td>Injected document cannot issue a mutation</td></tr>
+  </tbody>
+</table>
+
+<h2>13. Trade-offs and decisions</h2>
+<table>
+  <thead><tr><th>Decision</th><th>Alternative</th><th>Why chosen</th></tr></thead>
+  <tbody>
+    <tr><td>PostgreSQL as source of truth</td><td>MongoDB-only</td><td>Unique partial indexes and transactions express the award-once invariant directly</td></tr>
+    <tr><td>Signed short-lived QR</td><td>Random secret only</td><td>Screenshot expiry + no DB write per render; revocation still checked</td></tr>
+    <tr><td>Cookie sessions</td><td>JWT in localStorage</td><td>HttpOnly, same-origin, no token theft via XSS</td></tr>
+    <tr><td>Offline queue with idempotency</td><td>Block scanning until online</td><td>Venue network cannot be trusted; volunteers must keep working</td></tr>
+    <tr><td>No Redis initially</td><td>Redis from day one</td><td>800 people do not need it; add only if load test shows a need</td></tr>
+    <tr><td>Assistant as separate read-only service</td><td>Agent with DB access</td><td>Security boundary; no unrestricted SQL</td></tr>
+  </tbody>
+</table>
+
+<h2>14. Open technical questions</h2>
+<ul>
+  <li>Confirm whether the existing backend is FastAPI + MongoDB; if so, decide migrate-to-Postgres vs unique indexes on Mongo.</li>
+  <li>Ticket proof lifetime: 15 min default vs event-long; measure dashboard refresh cost at 800 users.</li>
+  <li>Whether the same student can win the same booth multiple times (currently no: one Visit and one Win).</li>
+  <li>Tie-breaking rule for college totals.</li>
+  <li>Data retention and export deletion policy after the event.</li>
+</ul>
+
+<div class="footer-note">QR Event Management &middot; System Design v1.0 &middot; Companion to PRD, Specs Sheet, System Flow, Infrastructure Load and Runbook.</div>
+</div>
+</body></html>

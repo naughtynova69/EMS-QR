@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>800-Person Event Plan - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Event Plan</p>
+  <h1>Running the system for 800 people</h1>
+  <p class="subtitle">Readiness timeline, staffing, devices, network plan, drills and day-of operations for an 800-attendee event.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Scale:</b> 800 attendees &middot; ~10 booths &middot; ~30 volunteers</span></div>
+</div>
+
+<h2>1. Event profile</h2>
+<table>
+  <tbody>
+    <tr><th style="width:32%">Attendees</th><td>800 registered, ~600&ndash;700 on site at peak</td></tr>
+    <tr><th>Colleges</th><td>3&ndash;4</td></tr>
+    <tr><th>Booths / games</th><td>~10</td></tr>
+    <tr><th>Volunteers</th><td>~30 (2&ndash;3 per booth), one admin lead, 2 help-desk staff</td></tr>
+    <tr><th>Scoring</th><td>Visit points and Win points per booth; college totals; admin-only leaderboard</td></tr>
+    <tr><th>Duration</th><td>One event day, ~8&ndash;10 hours</td></tr>
+    <tr><th>Peak window</th><td>First 60&ndash;90 minutes after opening and prize announcements</td></tr>
+  </tbody>
+</table>
+
+<h2>2. Readiness timeline</h2>
+<h3>T-30 days</h3>
+<ul>
+  <li>PRD, specs and flow approved; scope frozen.</li>
+  <li>Deploy the full stack to the free tier; run the first load test.</li>
+  <li>Create the event, colleges, booths and volunteer accounts in a staging event.</li>
+</ul>
+<h3>T-14 days</h3>
+<ul>
+  <li>End-to-end rehearsal with 50 test students and 5 booths.</li>
+  <li>Offline drill: airplane mode, 20 scans, reconnect, verify zero double awards.</li>
+  <li>Backend-failure drill: stop the API, confirm queueing, restart, confirm replay.</li>
+  <li>Load test at the 800-person profile; record results.</li>
+</ul>
+<h3>T-7 days</h3>
+<ul>
+  <li>Open registration to all 800; verify QR display on low-end Android devices.</li>
+  <li>Print booth sheets with manual-code fallback columns.</li>
+  <li>Finalize volunteer roster and booth assignments; hand out credentials in person.</li>
+  <li>Export a full backup: attendees, tickets, colleges, booths.</li>
+  <li>Rehearse the local fallback server once.</li>
+</ul>
+<h3>T-1 day</h3>
+<ul>
+  <li>Freeze code and database migrations.</li>
+  <li>Warm the API and DB; confirm health checks and uptime alerts.</li>
+  <li>Charge all devices; install the PWA on every volunteer phone; test camera permissions.</li>
+  <li>Print the runbook and the booth contact sheet.</li>
+</ul>
+<h3>Event day</h3>
+<ul>
+  <li>+30 min: open the event, scan one test ticket per booth, confirm the admin dashboard.</li>
+  <li>Hourly: check queue depth, error rate, DB connections.</li>
+  <li>Close: pause scanning, export results, announce winners, reconcile audit.</li>
+</ul>
+
+<h2>3. Staffing and roles</h2>
+<table>
+  <thead><tr><th>Role</th><th>Count</th><th>Responsibility</th></tr></thead>
+  <tbody>
+    <tr><td>Admin lead</td><td>1</td><td>Event state, voids, reissues, final decisions</td></tr>
+    <tr><td>Technical on-call</td><td>1</td><td>Backend, DB, deploys, runbook</td></tr>
+    <tr><td>Help desk</td><td>2</td><td>Lost phone, registration issues, QR display, identity checks</td></tr>
+    <tr><td>Booth lead</td><td>1 per 2&ndash;3 booths</td><td>Volunteer coordination, manual entry fallback</td></tr>
+    <tr><td>Volunteers</td><td>~30</td><td>Scan, choose Visit/Win, report issues</td></tr>
+  </tbody>
+</table>
+<p class="small">Every volunteer should know: keep scanning offline, never log out, never clear the browser, and report the exact on-screen reason.</p>
+
+<h2>4. Device and network plan</h2>
+<table>
+  <thead><tr><th>Item</th><th>Plan</th></tr></thead>
+  <tbody>
+    <tr><td>Volunteer phones</td><td>Android Chrome, charged, PWA installed; 1 spare per 5 booths</td></tr>
+    <tr><td>Admin laptop</td><td>Wired/hotspot, fully charged, runbook open</td></tr>
+    <tr><td>Network</td><td>Campus Wi-Fi + 2 phone hotspots as backup; volunteers on the most reliable network</td></tr>
+    <tr><td>Offline mode</td><td>Scanner works from the cached app shell; queue in IndexedDB</td></tr>
+    <tr><td>Manual fallback</td><td>Printed student-code entry sheet per booth</td></tr>
+    <tr><td>QR display</td><td>Student dashboard; help desk can show the QR for lost phones</td></tr>
+  </tbody>
+</table>
+
+<h2>5. Drills (must pass before the event)</h2>
+<table>
+  <thead><tr><th>Drill</th><th>Pass criteria</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Offline scan &rarr; reconnect</td><td>All queued scans sync; zero double awards</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Two phones scan same ticket</td><td>Exactly one award; other shows duplicate</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Backend restart mid-queue</td><td>Queue survives reload; replay succeeds</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Event pause/resume</td><td>Scans refused while paused; resume works; queued scans replay</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Void and redo</td><td>Points removed, scan redone once</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Lost phone reissue</td><td>Old QR rejected, new QR works</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Local fallback switch</td><td>Frontend talks to fallback; data merge documented</td><td><span class="tag warn">NOT RUN</span></td></tr>
+    <tr><td>Load test 800 profile</td><td>p95 targets met</td><td><span class="tag warn">NOT RUN</span></td></tr>
+  </tbody>
+</table>
+
+<h2>6. Day-of command sheet</h2>
+<div class="avoid">
+<pre><code>OPEN
+  [ ] /readyz green, DB latency normal
+  [ ] event = LIVE, registration mode correct
+  [ ] one test scan per booth
+  [ ] admin laptop on hotspot + charger
+  [ ] volunteers: PWA installed, logged in, queue = 0
+
+DURING (every 30-60 min)
+  [ ] error rate, p95 latency, DB connections
+  [ ] total scans vs expected pace
+  [ ] queue depth per volunteer (ask booth leads)
+  [ ] event still LIVE
+
+INCIDENT
+  1. Keep volunteers scanning (queue is safe)
+  2. Check /healthz and /readyz
+  3. Check Render, Neon, Upstash status
+  4. Restart service / rollback deploy
+  5. If unrecoverable: switch to fallback, announce
+
+CLOSE
+  [ ] pause event
+  [ ] export winners / students / scans
+  [ ] reconcile audit vs check-ins
+  [ ] announce winning college
+  [ ] revoke volunteer sessions</code></pre>
+</div>
+
+<h2>7. Risk register for this event</h2>
+<table>
+  <thead><tr><th>Risk</th><th>Trigger</th><th>Response</th></tr></thead>
+  <tbody>
+    <tr><td>Venue network collapse</td><td>Queues grow on many phones</td><td>Offline mode; hotspots; paper fallback</td></tr>
+    <tr><td>Backend cold start at opening</td><td>First requests slow</td><td>Warm 30 min before; keep-alive; optional paid tier</td></tr>
+    <tr><td>Volunteer logs out</td><td>Session expiry</td><td>Queue survives; log back in and sync</td></tr>
+    <tr><td>Shared QR screenshot</td><td>Same ticket scanned twice at different booths</td><td>Short-lived proof; help-desk identity check; revoke/reissue</td></tr>
+    <tr><td>Score dispute</td><td>Student claims wrong points</td><td>Audit trail; void with reason; admin decision</td></tr>
+    <tr><td>Crowd at one booth</td><td>Queue of students</td><td>Open a second scan station under the same booth</td></tr>
+    <tr><td>Device battery</td><td>Phones die</td><td>Spare phones, power banks</td></tr>
+  </tbody>
+</table>
+
+<h2>8. Success criteria</h2>
+<ul>
+  <li>&ge; 99% of valid scans awarded correctly; <b>0</b> double awards.</li>
+  <li>&ge; 95% of attendees registered and able to show a QR.</li>
+  <li>No lost queued scan after reconnect.</li>
+  <li>Leaderboard and winner available within 30 minutes of close.</li>
+  <li>Infrastructure cost &le; &#8377;1,900 (only optional items).</li>
+  <li>No PII exposed in QR, logs or public screens.</li>
+</ul>
+
+<h2>9. Post-event</h2>
+<ul>
+  <li>Export final results and archive the audit log.</li>
+  <li>Delete or anonymize attendee PII per policy; keep aggregate scores.</li>
+  <li>Rotate secrets; shut down paid services.</li>
+  <li>Write a short retrospective with measured numbers (scans, errors, uptime, cost).</li>
+</ul>
+
+<div class="footer-note">QR Event Management &middot; 800-Person Plan v1.0 &middot; Drill statuses must be updated with real evidence before the event.</div>
+</div>
+</body></html>

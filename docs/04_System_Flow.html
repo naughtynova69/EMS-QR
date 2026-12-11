@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Flow - QR Event Management</title>
+<style>
+  :root{--ink:#172033;--muted:#5b6475;--line:#d9dee8;--soft:#f4f6fa;--accent:#2457c5;--green:#17663f;--green-soft:#e5f4ec;--amber:#7a4d00;--amber-soft:#fff4dc;--red:#8f1d2c;--red-soft:#fbe9ec;--accent-soft:#e8eefc}
+  *{box-sizing:border-box}
+  body{font-family:"Segoe UI",-apple-system,Roboto,Arial,sans-serif;color:var(--ink);margin:0;background:#eef1f6;line-height:1.45}
+  .doc{max-width:1000px;margin:0 auto;background:#fff;padding:38px 46px 60px}
+  .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:9pt;font-weight:700;color:var(--accent);margin:0 0 8px}
+  h1{font-size:24pt;margin:0 0 8px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 24px;font-size:11pt}
+  h2{font-size:14pt;margin:34px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h3{font-size:10.5pt;margin:20px 0 8px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+  p{margin:6px 0}
+  .flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:10px 0 6px}
+  .node{flex:1 1 130px;min-width:120px;border:1.5px solid var(--line);border-radius:8px;padding:9px 10px;background:#fff;position:relative;margin-right:22px;margin-bottom:10px}
+  .node:last-child{margin-right:0}
+  .node:not(:last-child):after{content:"\2192";position:absolute;right:-19px;top:50%;transform:translateY(-50%);color:#8a93a5;font-size:13pt;font-weight:700}
+  .node b{display:block;font-size:9pt}
+  .node span{font-size:8.2pt;color:var(--muted);display:block;margin-top:2px}
+  .node.start{border-color:#b9cdf5;background:var(--accent-soft)}
+  .node.ok{border-color:#bfe3cf;background:var(--green-soft)}
+  .node.warn{border-color:#efd8a6;background:var(--amber-soft)}
+  .node.bad{border-color:#ecc3ca;background:var(--red-soft)}
+  .node.gate{border-style:dashed}
+  .node .t{font-size:8pt;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .branch{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 4px}
+  .branch .lane{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfe}
+  .lane h4{margin:0 0 6px;font-size:9pt}
+  .lane.green{border-left:4px solid var(--green)}
+  .lane.red{border-left:4px solid var(--red)}
+  .lane.amber{border-left:4px solid var(--amber)}
+  .lane ul{margin:4px 0 0 18px;padding:0;font-size:8.8pt}
+  .lane li{margin:2px 0}
+  .arrow-down{text-align:center;color:#8a93a5;font-size:12pt;margin:2px 0}
+  table{width:100%;border-collapse:collapse;margin:8px 0 14px;font-size:8.8pt}
+  th{text-align:left;background:var(--soft);border:1px solid var(--line);padding:5px 7px}
+  td{border:1px solid var(--line);padding:5px 7px;vertical-align:top}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:8.5pt;color:var(--muted);margin:8px 0 2px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
+  .note{border-left:4px solid var(--accent);background:var(--accent-soft);padding:9px 12px;margin:10px 0;font-size:9pt;border-radius:0 6px 6px 0}
+  .note.red{border-color:var(--red);background:var(--red-soft)}
+  .note.green{border-color:var(--green);background:var(--green-soft)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .small{font-size:8.3pt;color:var(--muted)}
+  code{font-family:Consolas,monospace;background:var(--soft);padding:1px 4px;border-radius:4px;font-size:8.5pt}
+  .state{display:inline-block;border:1.5px solid var(--line);border-radius:20px;padding:4px 12px;font-size:8.6pt;font-weight:600;background:#fff}
+  .state.active{background:var(--green-soft);border-color:#bfe3cf}
+  .state.dead{background:var(--red-soft);border-color:#ecc3ca;text-decoration:line-through}
+  .state.warn{background:var(--amber-soft);border-color:#efd8a6}
+  .states{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+  .foot{margin-top:34px;padding-top:10px;border-top:1px solid var(--line);font-size:8pt;color:var(--muted)}
+  @media print{
+    body{background:#fff}
+    .doc{max-width:none;padding:0}
+    h2{page-break-after:avoid}
+    .flow,.branch,.grid2{page-break-inside:avoid}
+    .node{min-width:110px}
+  }
+  @media (max-width:720px){.doc{padding:20px}.branch,.grid2{grid-template-columns:1fr}.node{flex-basis:100%;margin-right:0}.node:not(:last-child):after{content:"\2193";right:auto;left:50%;top:auto;bottom:-20px;transform:translateX(-50%)}}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<p class="eyebrow">System Flow &middot; Workflow Web</p>
+<h1>QR Event Management &mdash; end-to-end flows</h1>
+<p class="sub">Every path through the system: student, volunteer, admin, ticket lifecycle, offline queue, and failure branches. Designed for 800 attendees.</p>
+
+<div class="legend">
+  <span><i class="dot" style="background:#c9d9f7"></i>entry / happy path</span>
+  <span><i class="dot" style="background:#c9e8d5"></i>success</span>
+  <span><i class="dot" style="background:#f4e2b3"></i>retry / pending</span>
+  <span><i class="dot" style="background:#f0c5cd"></i>failure / denied</span>
+  <span><i class="dot" style="background:#fff;border:1px dashed #9aa3b2"></i>validation gate</span>
+</div>
+
+<h2>1. Master workflow</h2>
+<div class="flow">
+  <div class="node start"><b>Student registers</b><span>college, class, email, phone</span></div>
+  <div class="node"><b>Ticket issued</b><span>opaque secret, QR on dashboard</span></div>
+  <div class="node"><b>Volunteer scans</b><span>booth-scoped operator</span></div>
+  <div class="node gate"><b>Server validates</b><span>proof, state, scope, permission</span></div>
+  <div class="node ok"><b>Award recorded</b><span>Visit or Win, once</span></div>
+  <div class="node"><b>Totals update</b><span>student &rarr; college</span></div>
+  <div class="node"><b>Admin announces</b><span>winning college</span></div>
+</div>
+<div class="note green">The AI assistant is <b>not</b> on this path. QR validation and check-in are deterministic application logic only.</div>
+
+<h2>2. Student journey</h2>
+<div class="flow">
+  <div class="node start"><b>Open site</b><span>register or login</span></div>
+  <div class="node"><b>Choose college</b><span>active colleges only</span></div>
+  <div class="node gate"><b>Roster check?</b><span>if mode = roster</span></div>
+  <div class="node"><b>Submit details</b><span>phone normalized to 10 digits</span></div>
+  <div class="node"><b>Account + ticket</b><span>unique phone/email/code</span></div>
+  <div class="node ok"><b>Dashboard</b><span>QR, code, points, history</span></div>
+</div>
+<div class="branch">
+  <div class="lane red"><h4>Rejected at registration</h4><ul><li>Duplicate phone/email/code &rarr; friendly &ldquo;already registered&rdquo;</li><li>Roster mismatch &rarr; &ldquo;college + phone not on the list, ask help desk&rdquo;</li><li>Invalid phone/email &rarr; inline validation</li><li>Too many attempts &rarr; 429 with retry message</li></ul></div>
+  <div class="lane green"><h4>Accepted</h4><ul><li>One attendee row, one active ticket</li><li>QR rendered from server payload as-is</li><li>Student sees only their own data</li><li>No leaderboard, no rank, no full phone</li></ul></div>
+</div>
+
+<h2>3. Volunteer scan &amp; check-in decision tree</h2>
+<div class="flow">
+  <div class="node start"><b>Camera read / manual code</b><span>volunteer picks Visit or Win</span></div>
+  <div class="node"><b>Idempotency key</b><span>client UUID before network</span></div>
+  <div class="node"><b>POST check-in</b><span>qr payload + type + key</span></div>
+  <div class="node gate"><b>Gate 1: auth</b><span>session, volunteer, booth</span></div>
+  <div class="node gate"><b>Gate 2: event</b><span>Live (not paused/closed)</span></div>
+  <div class="node gate"><b>Gate 3: QR proof</b><span>signature, version, expiry</span></div>
+  <div class="node gate"><b>Gate 4: ticket</b><span>active, not revoked, in event</span></div>
+  <div class="node gate"><b>Gate 5: award</b><span>unique ticket+booth+type</span></div>
+  <div class="node ok"><b>Commit</b><span>award + audit in one tx</span></div>
+</div>
+<div class="branch">
+  <div class="lane green"><h4>Green result</h4><ul><li>&ldquo;Awarded +N&rdquo; with points</li><li>Audit: success, actor, booth, ticket, request id</li></ul></div>
+  <div class="lane amber"><h4>Amber result</h4><ul><li>&ldquo;Already counted&rdquo; &mdash; unique constraint hit</li><li>Idempotent replay returns original result</li><li>Audit: duplicate outcome</li></ul></div>
+  <div class="lane red"><h4>Red result (reason shown)</h4><ul><li>Invalid / malformed QR</li><li>Expired proof or ticket</li><li>Revoked or reissued ticket</li><li>Event paused or closed</li><li>Student not found; booth mismatch</li><li>Unauthorized operator; rate limited</li><li>Audit: failure with reason code</li></ul></div>
+</div>
+<div class="note red">The client never sends event id, operator id, role or ticket state. The server derives all of them from the session and the QR. A forged client field is ignored.</div>
+
+<h2>4. Concurrency: two volunteers scan the same ticket</h2>
+<div class="flow">
+  <div class="node start"><b>Scan A</b><span>phone 1</span></div>
+  <div class="node"><b>Scan B</b><span>phone 2, same ticket</span></div>
+  <div class="node gate"><b>Both open a transaction</b><span>lock ticket row</span></div>
+  <div class="node"><b>A inserts award</b><span>unique index passes</span></div>
+  <div class="node warn"><b>B waits</b><span>A commits</span></div>
+  <div class="node bad"><b>B unique conflict</b><span>no second row</span></div>
+  <div class="node ok"><b>Exactly one award</b><span>B sees &ldquo;already counted&rdquo;</span></div>
+</div>
+<div class="note">Database guarantee: a partial unique index on <code>(ticket_id, booth_id, type)</code> where the award is not voided. Application code cannot bypass it.</div>
+
+<h2>5. Offline scanner queue</h2>
+<div class="flow">
+  <div class="node start"><b>Scan read</b><span>generate UUID now</span></div>
+  <div class="node"><b>Write IndexedDB</b><span>state = queued</span></div>
+  <div class="node gate"><b>Network?</b><span>attempt send</span></div>
+  <div class="node ok"><b>Synced</b><span>server result stored</span></div>
+  <div class="node warn"><b>Retryable</b><span>offline, 5xx, 429</span></div>
+  <div class="node bad"><b>Final error</b><span>paused, not found, booth</span></div>
+</div>
+<div class="states">
+  <span class="state active">queued</span> &rarr; <span class="state warn">sending</span> &rarr; <span class="state active">synced</span>
+  <span class="state warn">retryable &rarr; backoff</span>
+  <span class="state dead">final failed (kept, with reason)</span>
+</div>
+<ul class="small">
+  <li>Replay is ordered; exponential backoff with a cap; 429 respects <code>Retry-After</code>.</li>
+  <li>A local duplicate guard warns when the same student + booth + type is already queued.</li>
+  <li>Session expiry keeps the queue. Logout never clears it.</li>
+  <li>The service worker caches only the app shell, never <code>/api</code> responses.</li>
+</ul>
+
+<h2>6. Ticket lifecycle</h2>
+<div class="states">
+  <span class="state active">issued (active)</span> &rarr; <span class="state warn">revoked</span> &rarr; <span class="state active">reissued (new version)</span>
+</div>
+<table>
+  <thead><tr><th>Transition</th><th>Actor</th><th>Effect on QR</th><th>Audit</th></tr></thead>
+  <tbody>
+    <tr><td>Issue</td><td>System at registration</td><td>New payload valid</td><td>ticket.issued</td></tr>
+    <tr><td>Revoke (lost phone / abuse)</td><td>Admin</td><td>Old payload rejected immediately</td><td>ticket.revoked + reason</td></tr>
+    <tr><td>Reissue</td><td>Admin</td><td>New secret/version; old invalid</td><td>ticket.reissued</td></tr>
+    <tr><td>Void an award</td><td>Admin</td><td>QR unchanged; award no longer counts</td><td>checkin.voided + reason</td></tr>
+    <tr><td>Expire at event end</td><td>System</td><td>All payloads rejected</td><td>ticket.expired (batch)</td></tr>
+  </tbody>
+</table>
+
+<h2>7. Event lifecycle</h2>
+<div class="states">
+  <span class="state warn">draft</span> &rarr; <span class="state active">live</span> &rarr; <span class="state warn">paused</span> &rarr; <span class="state active">live</span> &rarr; <span class="state dead">closed</span>
+</div>
+<table>
+  <thead><tr><th>State</th><th>Registration</th><th>Scanning</th><th>Leaderboard</th></tr></thead>
+  <tbody>
+    <tr><td>Draft</td><td>Config only</td><td>Rejected</td><td>Admin preview</td></tr>
+    <tr><td>Live</td><td>Per registration mode</td><td>Allowed</td><td>Admin only</td></tr>
+    <tr><td>Paused</td><td>Per mode</td><td>Rejected with &ldquo;event paused&rdquo;</td><td>Admin only</td></tr>
+    <tr><td>Closed</td><td>Closed</td><td>Rejected</td><td>Admin final</td></tr>
+  </tbody>
+</table>
+
+<h2>8. Revocation, reissue and void</h2>
+<div class="flow">
+  <div class="node start"><b>Admin acts</b><span>select ticket or scan</span></div>
+  <div class="node"><b>Reason required</b><span>free text, no PII</span></div>
+  <div class="node gate"><b>Confirm dialog</b><span>destructive action</span></div>
+  <div class="node"><b>Transaction</b><span>state change + audit</span></div>
+  <div class="node ok"><b>Effect</b><span>old QR invalid / points removed</span></div>
+  <div class="node"><b>Notify student</b><span>dashboard shows new QR</span></div>
+</div>
+
+<h2>9. Admin operating flow</h2>
+<div class="flow">
+  <div class="node start"><b>Setup</b><span>colleges, booths, volunteers</span></div>
+  <div class="node"><b>Open registration</b><span>open or roster</span></div>
+  <div class="node"><b>Monitor</b><span>dashboard, scans, help desk</span></div>
+  <div class="node"><b>Resolve</b><span>void, reissue, edit</span></div>
+  <div class="node"><b>Pause / resume</b><span>kill switch</span></div>
+  <div class="node ok"><b>Close &amp; export</b><span>leaderboard, winners, audit</span></div>
+</div>
+
+<h2>10. Failure branches and recovery</h2>
+<table>
+  <thead><tr><th>Failure</th><th>Detected by</th><th>User sees</th><th>Recovery</th></tr></thead>
+  <tbody>
+    <tr><td>Backend asleep / cold start</td><td>Health check timeout</td><td>Loading, then retry</td><td>Keep-alive; warm-up; runbook fallback</td></tr>
+    <tr><td>DB unavailable</td><td>Readiness probe</td><td>&ldquo;Temporarily unavailable&rdquo; + retry</td><td>Fail closed on check-in; queue locally; restore/restart per runbook</td></tr>
+    <tr><td>Redis unavailable</td><td>Health check</td><td>No visible change</td><td>Fail open for rate limit (log), DB remains source of truth</td></tr>
+    <tr><td>Rate limited 429</td><td>Response</td><td>Calm wait message</td><td>Backoff, never tight retry</td></tr>
+    <tr><td>Scanner offline</td><td>Client</td><td>&ldquo;Saved, will sync&rdquo;</td><td>Queue replay on reconnect</td></tr>
+    <tr><td>Event paused</td><td>Server</td><td>&ldquo;Event paused&rdquo;</td><td>Admin resumes; queued scans remain and can replay</td></tr>
+    <tr><td>Wrong scan</td><td>Volunteer/admin</td><td>Admin void</td><td>Void with reason; redo scan</td></tr>
+    <tr><td>Lost phone</td><td>Student</td><td>Help desk</td><td>Reissue ticket; old QR invalid</td></tr>
+  </tbody>
+</table>
+
+<div class="note green"><b>Invariant web:</b> every award is (1) authorized, (2) validated, (3) unique, (4) transactional, (5) audited. Any failure stops at the gate that failed and is recorded &mdash; never silently dropped, never retried into a double award.</div>
+
+<div class="foot">QR Event Management &middot; System Flow v1.0 &middot; 11 Dec 2026 &middot; This file is self-contained and printable; the PDF version is generated from it.</div>
+
+</div>
+</body></html>

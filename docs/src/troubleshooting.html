@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Troubleshooting Runbook - QR Event Management</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="page">
+
+<div class="cover">
+  <p class="eyebrow">Troubleshooting Runbook</p>
+  <h1>What to do when the backend fails</h1>
+  <p class="subtitle">Event-day incident playbook: symptom &rarr; diagnosis &rarr; immediate workaround &rarr; permanent fix. Written to be followed under pressure.</p>
+  <div class="meta"><span><b>Version:</b> 1.0</span><span><b>Date:</b> 11 Dec 2026</span><span><b>Audience:</b> On-call developer, admin lead</span></div>
+</div>
+
+<div class="callout red">
+  <p><b>Golden rules.</b> (1) Check-in integrity beats availability: never bypass validation to keep scanning. (2) The volunteer's offline queue is the first line of defence &mdash; tell volunteers to keep scanning. (3) Announce what you know, not what you hope. (4) Never deploy during an incident unless it is a tested rollback.</p>
+</div>
+
+<h2>1. Severity matrix</h2>
+<table>
+  <thead><tr><th>Severity</th><th>Definition</th><th>Target response</th><th>Who</th></tr></thead>
+  <tbody>
+    <tr><td><span class="tag bad">SEV-1</span></td><td>No check-ins possible, data loss, or security breach</td><td>Immediately</td><td>All hands</td></tr>
+    <tr><td><span class="tag warn">SEV-2</span></td><td>Degraded scanning, admin actions failing, high latency</td><td>&lt; 10 min</td><td>On-call dev</td></tr>
+    <tr><td><span class="tag info">SEV-3</span></td><td>Single booth/device issue, cosmetic error</td><td>&lt; 30 min</td><td>Booth lead + volunteer</td></tr>
+    <tr><td><span class="tag">SEV-4</span></td><td>Question, non-blocking bug</td><td>Same day</td><td>On-call dev</td></tr>
+  </tbody>
+</table>
+
+<h2>2. First 60 seconds</h2>
+<ol>
+  <li><b>Confirm scope:</b> one phone, one booth, all booths, or everything? Ask the volunteer to try another action.</li>
+  <li><b>Check the status page:</b> <code>https://&lt;app&gt;/healthz</code> and <code>/readyz</code> from the admin laptop.</li>
+  <li><b>Check the vendor dashboards:</b> Render (service), Neon (database), Upstash (Redis), Cloudflare (frontend).</li>
+  <li><b>Protect data:</b> if check-in is failing, tell volunteers to keep scans queued (they sync later). Do not ask them to clear the queue.</li>
+  <li><b>Start the incident log:</b> time, symptom, severity, action, owner.</li>
+</ol>
+
+<h2>3. Symptom &rarr; action table</h2>
+<table>
+  <thead><tr><th>Symptom</th><th>Likely cause</th><th>Immediate workaround</th><th>Permanent fix</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>First request hangs 30&ndash;60 s, then works</td>
+      <td>Free backend instance was asleep</td>
+      <td>Wait, then keep-alive ping every 5 min for the rest of the day</td>
+      <td>Warm 30 min before; optional $7 Render tier for event week</td>
+    </tr>
+    <tr>
+      <td>502 / 503 / &ldquo;service unavailable&rdquo; on all API calls</td>
+      <td>Backend crashed, restarting, or out of memory</td>
+      <td>Check Render events/logs; restart the service; volunteers keep scanning offline</td>
+      <td>Fix the crash, add memory limits and error tracking; roll back the last deploy</td>
+    </tr>
+    <tr>
+      <td>504 gateway timeout</td>
+      <td>Slow DB query, lock wait, or cold DB</td>
+      <td>Wait 30 s; check Neon status; pause heavy admin queries/exports</td>
+      <td>Add statement timeout, index the slow query, reduce pool contention</td>
+    </tr>
+    <tr>
+      <td>API works but every check-in returns 503</td>
+      <td>Database unreachable or pool exhausted</td>
+      <td>Kill idle admin sessions; reduce pool; check Neon compute status; volunteers queue scans</td>
+      <td>Pool sizing, connection recycle, DB health check in readiness probe</td>
+    </tr>
+    <tr>
+      <td>Check-ins return &ldquo;event paused&rdquo;</td>
+      <td>Event was paused (kill switch) or closed</td>
+      <td>Admin resumes in Event Controls; queued scans replay after</td>
+      <td>Confirm state on the admin dashboard before the event opens</td>
+    </tr>
+    <tr>
+      <td>Scanner says &ldquo;Saved, will sync&rdquo; and the count grows</td>
+      <td>Network down or API unreachable</td>
+      <td>Expected. Keep scanning; reconnect; press Retry now</td>
+      <td>Improve venue Wi-Fi; add backup hotspot at each cluster of booths</td>
+    </tr>
+    <tr>
+      <td>Queued scans stuck in &ldquo;retryable&rdquo;</td>
+      <td>Backend still down, 429, or expired session</td>
+      <td>Fix backend/session first; do not clear the queue; retry in order</td>
+      <td>Backoff cap, session refresh prompt, queue persistence tests</td>
+    </tr>
+    <tr>
+      <td>Queued scans show &ldquo;final failed&rdquo; with reason</td>
+      <td>Paused event, revoked ticket, student not found, booth mismatch</td>
+      <td>Resolve the cause (resume event, reissue ticket, correct booth) then ask the volunteer to retry</td>
+      <td>Improve pre-event data checks; keep final failures visible</td>
+    </tr>
+    <tr>
+      <td>Camera doesn't open / black screen</td>
+      <td>Permission denied, HTTPS missing, camera in use, old browser</td>
+      <td>Use manual code entry; close other apps; grant permission; use Chrome on Android</td>
+      <td>Test the supported device matrix; show clear permission help</td>
+    </tr>
+    <tr>
+      <td>QR not recognized</td>
+      <td>Brightness, dirt, cracked screen, wrong code type</td>
+      <td>Increase screen brightness; clean camera; type the student code manually</td>
+      <td>Scanner fallback to manual entry; help-desk lookup</td>
+    </tr>
+    <tr>
+      <td>&ldquo;Already counted&rdquo; for a student who says they haven't visited</td>
+      <td>A prior scan was recorded (maybe at another device) or a void is missing</td>
+      <td>Admin checks scan history; if wrong, void with reason and rescan</td>
+      <td>Volunteer training; show history on the amber banner</td>
+    </tr>
+    <tr>
+      <td>Two volunteers both show &ldquo;Awarded&rdquo;</td>
+      <td>Should be impossible; indicates a missing constraint or split environment</td>
+      <td>Stop scans at that booth; admin reconciles and voids one; escalate SEV-1</td>
+      <td>Verify the unique index exists in production; add a reconciliation query</td>
+    </tr>
+    <tr>
+      <td>Everyone gets 429</td>
+      <td>Rate limit too strict, shared IP, or attack</td>
+      <td>Raise the limit or allowlist the venue IP temporarily (logged); keep per-account limits</td>
+      <td>Tune limits to measured scan speed; per-account rather than per-IP buckets</td>
+    </tr>
+    <tr>
+      <td>Admin cannot log in</td>
+      <td>Wrong password, rate limited, or session secret changed</td>
+      <td>Wait for the window; reset password via the owner script; never share credentials in chat</td>
+      <td>Password manager, documented rotation, 2FA on owner accounts</td>
+    </tr>
+    <tr>
+      <td>Cookies not set / login loops</td>
+      <td>HTTPS missing, SameSite/domain mismatch, clock skew, proxy stripping cookies</td>
+      <td>Use the canonical HTTPS URL; check device time; try a clean browser profile</td>
+      <td>Same-origin deployment, correct cookie attributes, integration test</td>
+    </tr>
+    <tr>
+      <td>Database storage almost full / writes fail</td>
+      <td>Free-tier storage or CU-hours exhausted</td>
+      <td>Delete old exports/logs; upgrade for one month; stop non-essential writes</td>
+      <td>Retention policy, monitoring, billing alerts</td>
+    </tr>
+    <tr>
+      <td>Redis errors in logs</td>
+      <td>Upstash quota or outage</td>
+      <td>Expected degradation: rate limit fails open, cache falls back to DB</td>
+      <td>Confirm the fallback path is tested; do not make Redis authoritative</td>
+    </tr>
+    <tr>
+      <td>Deploy broke the event</td>
+      <td>Bad release / migration</td>
+      <td>Roll back to the last good deploy immediately; do not fix forward during the event</td>
+      <td>Expand/contract migrations, deploy freeze during event, rehearsed rollback</td>
+    </tr>
+    <tr>
+      <td>Suspected data corruption</td>
+      <td>Bug or manual mistake</td>
+      <td>Stop writes if possible; export a snapshot; reconcile from audit log; void rather than delete</td>
+      <td>Post-incident review, constraints, tests</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>4. Diagnostic commands</h2>
+<h3>4.1 API health</h3>
+<pre><code>curl -i https://APP/healthz
+curl -i https://APP/readyz
+curl -i -H "Cookie: session=..." https://APP/api/me</code></pre>
+<h3>4.2 Database health (Neon SQL editor or psql)</h3>
+<pre><code>SELECT now(), count(*) FROM pg_stat_activity;
+SELECT state, count(*) FROM pg_stat_activity GROUP BY state;
+SELECT pid, now() - query_start AS age, left(query, 120)
+  FROM pg_stat_activity
+ WHERE state = 'active' ORDER BY age DESC LIMIT 10;
+SELECT indexrelid::regclass, indisunique, indisvalid
+  FROM pg_index WHERE indrelid = 'check_ins'::regclass;
+SELECT count(*) FROM check_ins WHERE voided_at IS NULL;</code></pre>
+<h3>4.3 Reconciliation queries</h3>
+<pre><code>-- duplicate live awards (must return 0 rows)
+SELECT ticket_id, booth_id, type, count(*)
+  FROM check_ins WHERE voided_at IS NULL
+ GROUP BY 1,2,3 HAVING count(*) &gt; 1;
+
+-- recent failures by reason
+SELECT reason_code, count(*) FROM audit_events
+ WHERE created_at &gt; now() - interval '15 minutes'
+   AND action LIKE 'checkin.%'
+ GROUP BY 1 ORDER BY 2 DESC;</code></pre>
+
+<h2>5. Fallback plan: backend is unrecoverable</h2>
+<ol>
+  <li><b>Switch to local fallback</b> (prepared before the event): run the same API on the admin laptop against a local PostgreSQL snapshot; expose it through a Cloudflare Tunnel or ngrok URL.</li>
+  <li><b>Point the frontend</b> to the fallback API via the documented environment switch (or use the pre-built fallback frontend).</li>
+  <li><b>Volunteers</b> keep scanning offline; their queues sync to the fallback once it is reachable.</li>
+  <li><b>Data merge:</b> after the event, export the fallback DB and reconcile scans by idempotency key into the primary DB.</li>
+  <li><b>Last resort:</b> paper register at each booth (student code + type + signature), entered by admins later. Announce it clearly.</li>
+</ol>
+<div class="callout amber"><p><b>Pre-event requirement:</b> the fallback must be rehearsed at least once, with the same database schema and the same secrets. An unrehearsed fallback is not a fallback.</p></div>
+
+<h2>6. Communication templates</h2>
+<table>
+  <thead><tr><th>Situation</th><th>Message to volunteers</th></tr></thead>
+  <tbody>
+    <tr><td>Backend down, queue works</td><td>&ldquo;Keep scanning. Your scans are saved on this phone and will sync automatically. Do not log out or clear the browser.&rdquo;</td></tr>
+    <tr><td>Event paused</td><td>&ldquo;Scanning is paused by the organizer. Hold the queue; we will resume shortly.&rdquo;</td></tr>
+    <tr><td>Booth issue only</td><td>&ldquo;Booth X: use manual code entry until the camera is fixed. Other booths continue.&rdquo;</td></tr>
+    <tr><td>Data issue</td><td>&ldquo;We are reconciling scores. Please do not rescan students until the admin confirms.&rdquo;</td></tr>
+  </tbody>
+</table>
+
+<h2>7. After the incident</h2>
+<ul>
+  <li>Write a 1-page review: timeline, root cause, impact (scans affected), what worked, what didn't.</li>
+  <li>Reconcile audit vs check-ins; void or re-award with a reason; inform affected students.</li>
+  <li>Add a regression test for the failure.</li>
+  <li>Rotate any secret that may have leaked. Never paste secrets into chat or logs.</li>
+</ul>
+
+<div class="footer-note">QR Event Management &middot; Troubleshooting Runbook v1.0 &middot; Keep a printed copy at the admin desk. Commands assume PostgreSQL; adapt for MongoDB if that backend is retained.</div>
+</div>
+</body></html>
