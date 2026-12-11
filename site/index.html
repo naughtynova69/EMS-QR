@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EMS-QR · Project Explainer</title>
+  <meta name="description" content="An interactive explainer for the EMS-QR event management platform: documents, 800-person traffic plan, scale foundations and evidence status.">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="progress" id="progress" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">QR</span>
+      <span class="brand-text">EMS-QR</span>
+      <span class="brand-sub">Explainer</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="#documents">Documents</a>
+      <a href="#scale">Scale lab</a>
+      <a href="#traffic">Traffic</a>
+      <a href="#decisions">Decisions</a>
+      <a href="#status">Status</a>
+    </nav>
+    <div class="top-actions">
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch theme" title="Switch theme">
+        <span id="themeIcon" aria-hidden="true">◐</span>
+      </button>
+      <a class="ghost-btn" href="../README.md">README</a>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="Contents">
+      <p class="side-label">Contents</p>
+      <nav id="sideNav">
+        <a href="#overview" data-spy>Overview</a>
+        <a href="#documents" data-spy>Document library</a>
+        <a href="#scale" data-spy>Scale lab</a>
+        <a href="#traffic" data-spy>800 traffic budget</a>
+        <a href="#decisions" data-spy>Build now / defer</a>
+        <a href="#status" data-spy>Status &amp; evidence</a>
+      </nav>
+      <div class="side-note">
+        <strong>Run at 800.</strong> Build like 100,000.
+        <span>Planning estimates are labelled; nothing untested is called passed.</span>
+      </div>
+    </aside>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <p class="eyebrow">Event Management Service · Envision 2026 · TSDC</p>
+        <h1>Everything about EMS-QR,<br><em>explained in one place.</em></h1>
+        <p class="lead">
+          A deterministic QR check-in and scoring platform for an 800-person college event,
+          with the structure in place to grow to 100,000+ later. No AI in the check-in path.
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#documents">Explore the documents</a>
+          <a class="btn" href="#scale">See 800 → 100K</a>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-v">800</span><span class="kpi-l">attendees now</span></div>
+          <div class="kpi"><span class="kpi-v">50/s</span><span class="kpi-l">sustained API, 200 burst</span></div>
+          <div class="kpi"><span class="kpi-v">₹0</span><span class="kpi-l">required software cost</span></div>
+          <div class="kpi"><span class="kpi-v">100K</span><span class="kpi-l">structural readiness</span></div>
+        </div>
+      </section>
+
+      <section id="overview" class="block" data-reveal>
+        <div class="section-head">
+          <p class="eyebrow">Overview</p>
+          <h2>What this project is</h2>
+        </div>
+        <p class="prose">
+          Students register once and receive a QR pass. Volunteers scan it at booths and award
+          <b>Visit</b> or <b>Win</b> points. Admins run the event, resolve disputes and see the only
+          leaderboard. Every award is validated server-side, recorded exactly once and audited.
+        </p>
+        <div class="path-grid">
+          <article class="path-card">
+            <span class="path-kicker">10-minute read</span>
+            <h3>For a manager</h3>
+            <p>Why we chose this design, what it costs, what could go wrong.</p>
+            <a href="../docs/01_Research_Blueprint.pdf">Research Blueprint →</a>
+          </article>
+          <article class="path-card">
+            <span class="path-kicker">Build &amp; verify</span>
+            <h3>For an engineer</h3>
+            <p>Requirements, API contract, schema invariants, transaction design.</p>
+            <a href="../docs/02_PRD.pdf">PRD → System Design</a>
+          </article>
+          <article class="path-card">
+            <span class="path-kicker">Event day</span>
+            <h3>For the operator</h3>
+            <p>Readiness drills, the command sheet, and what to do when the backend fails.</p>
+            <a href="../docs/09_800_Person_Event_Plan.pdf">800-Person Plan →</a>
+          </article>
+        </div>
+        <div class="principles">
+          <h3>Non-negotiable invariants</h3>
+          <ol>
+            <li><b>Deterministic critical path.</b> No LLM during QR validation or check-in.</li>
+            <li><b>No PII in QR.</b> Opaque ticket id, expiry and a keyed proof only.</li>
+            <li><b>Award once.</b> Partial unique index + one transaction makes double awards impossible.</li>
+            <li><b>Server decides.</b> Event scope, ticket state and operator permission are never trusted from the client.</li>
+            <li><b>Audit everything.</b> Success, duplicate and denial are all recorded.</li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="documents" class="block" data-reveal>
+        <div class="section-head split">
+          <div>
+            <p class="eyebrow">Document library</p>
+            <h2>Ten documents, one system</h2>
+          </div>
+          <label class="search">
+            <span class="sr-only">Search documents</span>
+            <input id="docSearch" type="search" placeholder="Search documents…  (press /)" autocomplete="off">
+          </label>
+        </div>
+        <div class="chips" id="docChips" role="group" aria-label="Filter documents">
+          <button class="chip is-active" data-filter="all" type="button">All</button>
+          <button class="chip" data-filter="product" type="button">Product</button>
+          <button class="chip" data-filter="engineering" type="button">Engineering</button>
+          <button class="chip" data-filter="operations" type="button">Operations</button>
+          <button class="chip" data-filter="growth" type="button">Growth</button>
+        </div>
+        <p class="result-count" id="resultCount" aria-live="polite">10 documents</p>
+
+        <div class="doc-grid" id="docGrid">
+          <article class="doc-card" data-tags="product" data-keywords="research blueprint manager sources risks stack cost free tier x slides">
+            <div class="doc-top"><span class="doc-num">01</span><span class="tag tag-product">Product</span></div>
+            <h3>Research Blueprint</h3>
+            <p class="doc-q">Why this design, and what did the research say?</p>
+            <ul>
+              <li>800-person reality check</li>
+              <li>Free-tier stack and costs</li>
+              <li>Top 10 sources, risks, phases</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 7 pages</span><a class="doc-link" href="../docs/01_Research_Blueprint.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="product" data-keywords="prd product requirements personas journeys acceptance criteria metrics release">
+            <div class="doc-top"><span class="doc-num">02</span><span class="tag tag-product">Product</span></div>
+            <h3>PRD</h3>
+            <p class="doc-q">What are we building, for whom, with what acceptance criteria?</p>
+            <ul>
+              <li>Personas and user journeys</li>
+              <li>FR/NFR with testable criteria</li>
+              <li>Success metrics and release plan</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 7 pages</span><a class="doc-link" href="../docs/02_PRD.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="engineering" data-keywords="specs sheet xlsx requirements api data model security cases test plan load capacity workbook">
+            <div class="doc-top"><span class="doc-num">03</span><span class="tag tag-eng">Engineering</span></div>
+            <h3>Specs Sheet</h3>
+            <p class="doc-q">What exactly must be built and tested?</p>
+            <ul>
+              <li>Requirements, API contract, data model</li>
+              <li>Security cases and behavioural test plan</li>
+              <li>Traffic budget, capacity, scale register</li>
+            </ul>
+            <div class="doc-foot"><span>XLSX · 13 sheets</span><a class="doc-link" href="../docs/03_Specs_Sheet.xlsx">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="engineering" data-keywords="system flow workflow decision tree concurrency offline queue lifecycle failure html">
+            <div class="doc-top"><span class="doc-num">04</span><span class="tag tag-eng">Engineering</span></div>
+            <h3>System Flow</h3>
+            <p class="doc-q">How does every workflow and failure branch actually flow?</p>
+            <ul>
+              <li>Student, volunteer, admin journeys</li>
+              <li>Check-in decision tree and concurrency</li>
+              <li>Offline queue, lifecycles, failure branches</li>
+            </ul>
+            <div class="doc-foot"><span>HTML + PDF · 4 pages</span><a class="doc-link" href="../docs/04_System_Flow.html">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="engineering" data-keywords="system design architecture schema qr hmac transaction authorization threat model deployment">
+            <div class="doc-top"><span class="doc-num">05</span><span class="tag tag-eng">Engineering</span></div>
+            <h3>System Design</h3>
+            <p class="doc-q">How is it architected, and why is it safe under concurrency?</p>
+            <ul>
+              <li>Components, schema, invariants</li>
+              <li>QR format, auth, check-in transaction</li>
+              <li>Deployment, threat model, trade-offs</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 9 pages</span><a class="doc-link" href="../docs/05_System_Design.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="engineering" data-keywords="infrastructure load capacity rps k6 load test free tier render neon upstash growth path">
+            <div class="doc-top"><span class="doc-num">06</span><span class="tag tag-eng">Engineering</span></div>
+            <h3>Infrastructure &amp; Load</h3>
+            <p class="doc-q">Can 800 people run on the free tier, and how do we prove it?</p>
+            <ul>
+              <li>Workload model and capacity math</li>
+              <li>Runtime config, observability, k6 plan</li>
+              <li>Scaling triggers and growth path</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 5 pages</span><a class="doc-link" href="../docs/06_Infrastructure_Load.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="operations" data-keywords="troubleshooting runbook incident backend fails fallback severity communication event day">
+            <div class="doc-top"><span class="doc-num">07</span><span class="tag tag-ops">Operations</span></div>
+            <h3>Troubleshooting Runbook</h3>
+            <p class="doc-q">What do I do when the backend fails on event day?</p>
+            <ul>
+              <li>Severity matrix and first 60 seconds</li>
+              <li>Symptom → workaround table</li>
+              <li>Diagnostic SQL, fallback plan, comms</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 5 pages</span><a class="doc-link" href="../docs/07_Troubleshooting_Runbook.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="operations" data-keywords="paid services cost budget free tier subscriptions domain render starter what not to buy">
+            <div class="doc-top"><span class="doc-num">08</span><span class="tag tag-ops">Operations</span></div>
+            <h3>Paid Services</h3>
+            <p class="doc-q">What actually needs money?</p>
+            <ul>
+              <li>Baseline: ₹0 required</li>
+              <li>Optional: ~₹600–1,900 total</li>
+              <li>What not to buy, and decision rules</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 3 pages</span><a class="doc-link" href="../docs/08_Paid_Services.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="operations" data-keywords="800 person event plan readiness timeline staffing devices network drills command sheet risk register">
+            <div class="doc-top"><span class="doc-num">09</span><span class="tag tag-ops">Operations</span></div>
+            <h3>800-Person Event Plan</h3>
+            <p class="doc-q">What must be ready before and during the event?</p>
+            <ul>
+              <li>Readiness T-30, T-14, T-7, T-1</li>
+              <li>Staffing, devices, network, drills</li>
+              <li>Day-of command sheet and risk register</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 4 pages</span><a class="doc-link" href="../docs/09_800_Person_Event_Plan.pdf">Open →</a></div>
+          </article>
+
+          <article class="doc-card" data-tags="growth" data-keywords="scale foundation 100k future partitions replicas queue cache keep now defer triggers">
+            <div class="doc-top"><span class="doc-num">10</span><span class="tag tag-growth">Growth</span></div>
+            <h3>Scale Foundations</h3>
+            <p class="doc-q">What do we keep now so 100K later is not a rewrite?</p>
+            <ul>
+              <li>800 traffic budget and 100K consequences</li>
+              <li>18 foundations to keep, 10 things deferred</li>
+              <li>Growth ladder and measured triggers</li>
+            </ul>
+            <div class="doc-foot"><span>PDF · 6 pages</span><a class="doc-link" href="../docs/10_Scale_Foundation.pdf">Open →</a></div>
+          </article>
+        </div>
+        <p class="empty" id="noResults" hidden>No documents match that search.</p>
+      </section>
+
+      <section id="scale" class="block" data-reveal>
+        <div class="section-head">
+          <p class="eyebrow">Scale lab</p>
+          <h2>Same code. Different deployment.</h2>
+        </div>
+        <p class="prose">Pick a stage to see what changes. The check-in transaction, schema keys, QR format, idempotency and audit contract stay the same at every stage.</p>
+        <div class="segmented" id="scaleTabs" role="tablist" aria-label="Scale stage">
+          <button class="seg is-active" role="tab" aria-selected="true" data-scale="800" type="button">800 · now</button>
+          <button class="seg" role="tab" aria-selected="false" data-scale="10000" type="button">10,000</button>
+          <button class="seg" role="tab" aria-selected="false" data-scale="100000" type="button">100,000</button>
+        </div>
+        <div class="scale-panel" id="scalePanel" aria-live="polite">
+          <div class="scale-head">
+            <div>
+              <p class="scale-kicker" id="scaleKicker">Today</p>
+              <h3 id="scaleTitle">800 attendees</h3>
+            </div>
+            <span class="scale-cost" id="scaleCost">₹0–600 / month</span>
+          </div>
+          <div class="metric-grid" id="scaleMetrics"></div>
+          <div class="scale-note" id="scaleNote"></div>
+        </div>
+      </section>
+
+      <section id="traffic" class="block" data-reveal>
+        <div class="section-head">
+          <p class="eyebrow">800 traffic budget</p>
+          <h2>What 800 people actually costs in capacity</h2>
+        </div>
+        <p class="prose">Registered users are not concurrent requests. This is the working budget for the current deployment; it is generous on purpose and must be confirmed by a k6 run before any value is called measured.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Metric</th><th>Budget</th><th>How derived</th></tr></thead>
+            <tbody>
+              <tr><td>Attendees / on-site peak</td><td><b>800 / ~600</b></td><td>60–70% simultaneous on site</td></tr>
+              <tr><td>Concurrent browsers</td><td><b>~500</b></td><td>Dashboard + volunteers + admin</td></tr>
+              <tr><td>Sustained API</td><td><b>50 req/s</b></td><td>Design target with margin</td></tr>
+              <tr><td>Burst API</td><td><b>200 req/s</b></td><td>Event start, prize announcements</td></tr>
+              <tr><td>In-flight requests</td><td><b>~60</b></td><td>Little's law: 200 rps × 0.3 s</td></tr>
+              <tr><td>Check-ins</td><td><b>~2 avg / 10 peak</b></td><td>30 volunteers, one scan / 20–30 s</td></tr>
+              <tr><td>DB queries</td><td><b>~150/s peak</b></td><td>1–3 queries per API request</td></tr>
+              <tr><td>DB connections</td><td><b>10</b></td><td>Pool 5 + overflow 5</td></tr>
+              <tr><td>Backend memory</td><td><b>120–200 MB</b></td><td>2 workers on a 512 MB instance</td></tr>
+              <tr><td>Data per event</td><td><b>&lt; 100 MB</b></td><td>800 attendees + ~20K scans + audit</td></tr>
+              <tr><td>Latency targets</td><td><b>p95 API &lt; 300 ms</b><br><b>check-in &lt; 500 ms</b></td><td>User-perceived responsiveness</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Planning estimates. Load-test results are recorded in the specs workbook and are marked <span class="badge badge-warn">UNTESTED</span> until observed.</p>
+      </section>
+
+      <section id="decisions" class="block" data-reveal>
+        <div class="section-head">
+          <p class="eyebrow">Decisions</p>
+          <h2>What we keep now, and what we refuse to build</h2>
+        </div>
+        <p class="prose">The scale-ready rule: keep the <b>seams</b>, don't run the <b>machinery</b>. Each deferred item has a measured trigger.</p>
+        <div class="decision-grid">
+          <article class="decision keep">
+            <h3><span class="dot dot-green"></span> Keep in the code now</h3>
+            <p class="decision-sub">Cheap at 800, expensive to retrofit.</p>
+            <ul>
+              <li>Stateless API; no in-process session state</li>
+              <li><code>event_id</code> on every owned row</li>
+              <li>Time-ordered IDs and event-scoped indexes</li>
+              <li>Cursor pagination with a hard max page size</li>
+              <li>Idempotency keys on retryable mutations</li>
+              <li>Audit-in-transaction / outbox seam</li>
+              <li>Worker, cache, rate-limit, object-storage interfaces</li>
+              <li>Health endpoints, request ids, no-PII logs</li>
+              <li>Expand/contract migrations; read/write repository split</li>
+              <li>Row lock + partial unique award + ticket version</li>
+            </ul>
+          </article>
+          <article class="decision defer">
+            <h3><span class="dot dot-amber"></span> Delete / defer</h3>
+            <p class="decision-sub">Not needed now; not needed to be ready now.</p>
+            <ul>
+              <li>Kubernetes / service mesh</li>
+              <li>Kafka / event streaming</li>
+              <li>Microservices split</li>
+              <li>Database sharding</li>
+              <li>Read replicas</li>
+              <li>Redis cluster</li>
+              <li>Multi-region active-active</li>
+              <li>Data warehouse / BI</li>
+              <li>Event sourcing / CQRS</li>
+              <li>AI in the critical path (never)</li>
+            </ul>
+          </article>
+          <article class="decision triggers">
+            <h3><span class="dot dot-blue"></span> Measured triggers</h3>
+            <p class="decision-sub">When the answer to "should we scale?" becomes yes.</p>
+            <ul>
+              <li>API p95 &gt; 300 ms for 15 min at &lt; 40% CPU → fix the query first</li>
+              <li>CPU &gt; 65% sustained → add an instance</li>
+              <li>DB connections &gt; 80% of pool → PgBouncer / fix leaks</li>
+              <li>check_ins &gt; 5M rows → partition + archive</li>
+              <li>audit_events &gt; 20M rows → archive + async pipeline</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="status" class="block" data-reveal>
+        <div class="section-head">
+          <p class="eyebrow">Status &amp; evidence</p>
+          <h2>What is actually proven</h2>
+        </div>
+        <p class="prose">Research and planning are complete. Implementation, load tests and event drills are pending. These are reported separately on purpose.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Area</th><th>Status</th><th>Evidence</th></tr></thead>
+            <tbody>
+              <tr><td>Research &amp; architecture</td><td><span class="badge badge-ok">DONE</span></td><td>Ten documents, sources cited</td></tr>
+              <tr><td>800 capacity model</td><td><span class="badge badge-info">ESTIMATE</span></td><td>Derived from event shape; not measured</td></tr>
+              <tr><td>Load test at 800 profile</td><td><span class="badge badge-warn">UNTESTED</span></td><td>k6 scenarios defined</td></tr>
+              <tr><td>Concurrent double-scan</td><td><span class="badge badge-warn">UNTESTED</span></td><td>Invariant designed; test pending</td></tr>
+              <tr><td>Offline queue replay</td><td><span class="badge badge-warn">UNTESTED</span></td><td>Flow defined; test pending</td></tr>
+              <tr><td>Security cases SEC-01…20</td><td><span class="badge badge-warn">UNTESTED</span></td><td>Matrix in specs workbook</td></tr>
+              <tr><td>Event-day drills</td><td><span class="badge badge-warn">NOT RUN</span></td><td>Checklist in the 800 plan</td></tr>
+              <tr><td>Paid services needed</td><td><span class="badge badge-ok">NONE REQUIRED</span></td><td>Optional domain + $7 event-week instance</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="honesty">
+          <strong>Evidence rule.</strong> A check is marked passed only when an observed result is recorded. A command exiting zero is not evidence. OCR-extracted slide summaries are paraphrased and labelled as such.
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div>
+          <strong>EMS-QR</strong> · Event Management Service for Envision 2026 · TSDC
+          <span>Run at 800. Build like 100,000.</span>
+        </div>
+        <nav aria-label="Footer">
+          <a href="../README.md">README</a>
+          <a href="../docs/README.md">Docs index</a>
+          <a href="#top">Back to top ↑</a>
+        </nav>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
